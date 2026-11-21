@@ -170,13 +170,15 @@ fn mask_ips(ip: IpAddr, mask: IpAddr) -> ExpressionResult<IpAddr> {
 
 /// Returns an ipv4 address that masks out the given number of bits.
 fn ipv4_mask(subnet_bits: u32) -> IpAddr {
-    let bits = !0u32 << (32 - subnet_bits);
+    // A prefix length of 0 shifts by the full width, which overflows, so use `checked_shl`.
+    let bits = u32::MAX.checked_shl(32 - subnet_bits).unwrap_or(0);
     Ipv4Addr::from(bits).into()
 }
 
 /// Returns an ipv6 address that masks out the given number of bits.
 fn ipv6_mask(subnet_bits: u32) -> IpAddr {
-    let bits = !0u128 << (128 - subnet_bits);
+    // A prefix length of 0 shifts by the full width, which overflows, so use `checked_shl`.
+    let bits = u128::MAX.checked_shl(128 - subnet_bits).unwrap_or(0);
     Ipv6Addr::from(bits).into()
 }
 
@@ -220,6 +222,34 @@ mod tests {
             args: func_args![value: "2404:6800:4003:c02::64",
                              subnet: "/32"],
             want: Ok(value!("2404:6800::")),
+            tdef: TypeDef::bytes().fallible(),
+        }
+
+        ipv4_zero_prefix {
+            args: func_args![value: "192.168.10.23",
+                             subnet: "/0"],
+            want: Ok(value!("0.0.0.0")),
+            tdef: TypeDef::bytes().fallible(),
+        }
+
+        ipv4_full_prefix {
+            args: func_args![value: "192.168.10.23",
+                             subnet: "/32"],
+            want: Ok(value!("192.168.10.23")),
+            tdef: TypeDef::bytes().fallible(),
+        }
+
+        ipv6_zero_prefix {
+            args: func_args![value: "2404:6800:4003:c02::64",
+                             subnet: "/0"],
+            want: Ok(value!("::")),
+            tdef: TypeDef::bytes().fallible(),
+        }
+
+        ipv6_full_prefix {
+            args: func_args![value: "2404:6800:4003:c02::64",
+                             subnet: "/128"],
+            want: Ok(value!("2404:6800:4003:c02::64")),
             tdef: TypeDef::bytes().fallible(),
         }
     ];
