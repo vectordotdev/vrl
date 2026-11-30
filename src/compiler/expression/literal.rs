@@ -2,10 +2,10 @@ use std::{borrow::Cow, convert::TryFrom, fmt, sync::Arc};
 
 use crate::compiler::codes;
 use crate::diagnostic::{DiagnosticMessage, Label, Note, Urls};
-use crate::value::{Value, ValueRegex};
+use crate::value::{Value, ValueRegex, value::FormattedTimestamp};
 use bytes::Bytes;
 use bytestring::ByteString;
-use chrono::{DateTime, SecondsFormat, Utc};
+use chrono::{DateTime, Utc};
 use ordered_float::NotNan;
 use regex::Regex;
 
@@ -100,7 +100,7 @@ impl fmt::Display for Literal {
             Float(v) => v.fmt(f),
             Boolean(v) => v.fmt(f),
             Regex(v) => v.fmt(f),
-            Timestamp(v) => write!(f, "t'{}'", v.to_rfc3339_opts(SecondsFormat::AutoSi, true)),
+            Timestamp(v) => write!(f, "t'{}'", FormattedTimestamp::new(v).as_str()),
             Null => f.write_str("null"),
         }
     }

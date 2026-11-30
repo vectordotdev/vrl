@@ -352,6 +352,11 @@ harness = false
 required-features = ["value"]
 
 [[bench]]
+name = "value_serde"
+harness = false
+required-features = ["value"]
+
+[[bench]]
 name = "layout"
 harness = false
 required-features = ["default", "test"]
