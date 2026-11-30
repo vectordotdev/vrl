@@ -4,6 +4,32 @@ Changelog is generated from fragments in `changelog.d/` by the `release` crate.
 
 <!-- changelog start -->
 
+## [0.40.0 (2026-11-30)](https://github.com/vectordotdev/vrl/releases/tag/v0.40.0)
+
+### Enhancements
+
+- Avoid temporary object-key allocations when inserting values through existing nested containers.
+
+  *Thanks to [titaneric](https://github.com/titaneric) for contributing PR [#2044](https://github.com/vectordotdev/vrl/pull/2044)!*
+- The `encode_zstd` function now includes the uncompressed size in the Zstandard
+  frame header for inputs smaller than 128 KiB.
+  This changes the compressed bytes and their hashes while remaining compatible
+  with existing Zstandard decoders.
+
+  *Thanks to [pront](https://github.com/pront) for contributing PR [#2083](https://github.com/vectordotdev/vrl/pull/2083)!*
+- `ProgramInfo::target_queries` is now more precise for `get` and `unnest`. `get` no longer records a query for the whole event; the paths it reads, such as `.tags` in `get(.tags, path)`, are recorded from its arguments as for any other query. `unnest` now records the root of its target, because it copies the rest of the target around each element. Targets that prepare only the queried fields, such as Vector's metric events, no longer prepare the whole event for `get` calls, and keep the other fields when using `unnest`.
+
+  Functions can record additional paths they read with the new `FunctionCompileContext::record_target_query`. Hosts whose targets prepare only the queried fields should use it in custom functions that read the target directly instead of through their arguments. Previously, the root query from `get` could hide a missing query in programs that also called `get`; those functions may now read `null` until they record the paths they read.
+
+  *Thanks to [JinchengCao](https://github.com/JinchengCao) for contributing PR [#2075](https://github.com/vectordotdev/vrl/pull/2075)!*
+
+### Fixes
+
+- Prevent `Value::insert` from partially modifying existing data when a path contains an invalid segment. Invalid paths still return `None`.
+
+  *Thanks to [titaneric](https://github.com/titaneric) for contributing PR [#2080](https://github.com/vectordotdev/vrl/pull/2080)!*
+
+
 ## [0.39.0 (2026-11-16)](https://github.com/vectordotdev/vrl/releases/tag/v0.39.0)
 
 ### New Features
