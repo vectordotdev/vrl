@@ -1,6 +1,6 @@
 [package]
 name = "vrl"
-version = "0.39.0"
+version = "0.40.0"
 authors = ["Vector Contributors <vector@datadoghq.com>"]
 edition = "2024"
 license = "MPL-2.0"
@@ -259,7 +259,7 @@ xxhash-rust = { version = "0.8", optional = true, features = [
 ] }
 community-id = { version = "0.2", optional = true }
 
-zstd = { version = "0.14.3", default-features = false, features = ["wasm"], optional = true }
+zstd = { version = "0.14.4", default-features = false, features = ["wasm"], optional = true }
 
 # Cryptography
 aes = { version = "0.9", optional = true }
