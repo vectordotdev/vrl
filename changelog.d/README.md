@@ -57,8 +57,9 @@ As an example, separating content with markdown header syntax should be avoided,
 as a heading in the main changelog and not the list. Instead, separate content with newlines.
 
 Authors and AI agents should lead with what changes for users in one or two sentences.
-Name the affected VRL function, argument, or usage pattern. Omit implementation details
-and scope performance claims to the workloads supported by evidence.
+Name the affected VRL function, argument, or usage pattern. Leave out internal details
+such as Rust types and helper names. For performance changes, say what got faster or used
+fewer resources and which workload showed the improvement.
 
 #### Authors
 
