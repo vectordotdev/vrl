@@ -45,6 +45,7 @@ Filename rules:
 - deprecation: A change that is introducing a deprecation.
 - feature: A change that is introducing a new feature.
 - enhancement: A change that is enhancing existing functionality in a user perceivable way.
+- perf: A change that improves performance without changing behavior.
 - fix: A change that is fixing a bug.
 
 #### Fragment contents
