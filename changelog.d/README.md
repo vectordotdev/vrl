@@ -56,6 +56,31 @@ Breaking fragments follow the structured format in [Breaking changes](#breaking-
 As an example, separating content with markdown header syntax should be avoided, as that will render
 as a heading in the main changelog and not the list. Instead, separate content with newlines.
 
+#### Writing for users
+
+Write for someone upgrading VRL. AI agents drafting fragments should review the diff and any
+relevant tests or benchmarks to verify what users will experience.
+
+- Lead with the user-visible outcome. Name the affected VRL function or feature and the usage
+  pattern where the change matters.
+- Explain the behavior before describing the implementation. Include internal types, helper names,
+  algorithms, or compiler details only when they help users make a decision.
+- Keep performance claims within the workloads and conditions the evidence supports. Give numbers
+  only with enough context to interpret them.
+- For compatibility changes, explain what worked before, what happens now, and what affected users
+  need to change.
+- Keep most entries to one or two sentences. Use more space when users need migration instructions.
+
+**Before**
+
+> Optimized `del()` by avoiding deep clones and redundant `BTreeMap` lookups in `crud::remove`
+> and resolving literal `compact` flags at compile time.
+
+**After**
+
+> `del()` is faster and uses less temporary memory when removing large nested values from local
+> variables.
+
 #### Authors
 
 Every fragment **must** end with an `authors:` line listing the GitHub username(s) of the contributor(s).
