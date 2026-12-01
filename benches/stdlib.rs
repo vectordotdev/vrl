@@ -3702,7 +3702,7 @@ fn unnest(c: &mut Criterion) {
         }
 
         group.bench_function(name, |b| {
-            b.iter(|| std::hint::black_box(expr.resolve(&mut ctx)))
+            b.iter(|| std::hint::black_box(expr.resolve(&mut ctx)));
         });
     }
 
