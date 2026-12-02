@@ -5,6 +5,7 @@ pub use super::value::regex::ValueRegex;
 #[allow(clippy::module_name_repetitions)]
 pub use iter::{IterItem, ValueIter};
 
+use arrayvec::ArrayString;
 use bytes::{Bytes, BytesMut};
 use bytestring::ByteString;
 use chrono::{DateTime, Datelike, Timelike, Utc};
@@ -342,49 +343,38 @@ pub fn simdutf_bytes_utf8_lossy(v: &[u8]) -> Cow<'_, str> {
 const TIMESTAMP_BUFFER_LEN: usize = 36;
 
 /// ASCII digits, indexed by their value.
-const DIGITS: [u8; 10] = *b"0123456789";
+const DIGITS: &str = "0123456789";
 
 /// `00`..`99` as ASCII digit pairs, indexed by `2 * value`.
-const DIGIT_PAIRS: [u8; 200] = {
-    let mut pairs = [0u8; 200];
-    let mut index = 0;
-    while index < 200 {
-        let value = index / 2;
-        pairs[index] = DIGITS[value / 10];
-        pairs[index + 1] = DIGITS[value % 10];
-        index += 2;
-    }
-    pairs
-};
+const DIGIT_PAIRS: &str = concat!(
+    "00010203040506070809",
+    "10111213141516171819",
+    "20212223242526272829",
+    "30313233343536373839",
+    "40414243444546474849",
+    "50515253545556575859",
+    "60616263646566676869",
+    "70717273747576777879",
+    "80818283848586878889",
+    "90919293949596979899",
+);
 
 #[inline]
-fn push_pair(buffer: &mut [u8; TIMESTAMP_BUFFER_LEN], index: &mut usize, value: u32) {
+fn push_digit(buffer: &mut ArrayString<TIMESTAMP_BUFFER_LEN>, value: u32) {
+    let offset = value as usize;
+    buffer.push_str(&DIGITS[offset..=offset]);
+}
+
+#[inline]
+fn push_pair(buffer: &mut ArrayString<TIMESTAMP_BUFFER_LEN>, value: u32) {
     let offset = value as usize * 2;
-    buffer[*index..*index + 2].copy_from_slice(&DIGIT_PAIRS[offset..offset + 2]);
-    *index += 2;
+    buffer.push_str(&DIGIT_PAIRS[offset..offset + 2]);
 }
 
 #[inline]
-fn push_byte(buffer: &mut [u8; TIMESTAMP_BUFFER_LEN], index: &mut usize, byte: u8) {
-    buffer[*index] = byte;
-    *index += 1;
-}
-
-#[inline]
-fn push_digits(
-    buffer: &mut [u8; TIMESTAMP_BUFFER_LEN],
-    index: &mut usize,
-    value: u32,
-    digits: usize,
-) {
-    let mut slot = *index + digits;
-    let mut remaining = value;
-    while slot > *index {
-        slot -= 1;
-        buffer[slot] = DIGITS[remaining as usize % 10];
-        remaining /= 10;
-    }
-    *index += digits;
+fn push_three(buffer: &mut ArrayString<TIMESTAMP_BUFFER_LEN>, value: u32) {
+    push_digit(buffer, value / 100);
+    push_pair(buffer, value % 100);
 }
 
 /// Stack-allocated RFC 3339 (`SecondsFormat::AutoSi`, `use_z = true`) representation of a
@@ -395,8 +385,7 @@ fn push_digits(
 /// (<https://github.com/chronotope/chrono/blob/v0.4.45/src/format/formatting.rs>),
 /// Copyright (c) 2014-2026 Kang Seonghoon and contributors, dual-licensed under MIT OR Apache-2.0.
 pub(crate) struct FormattedTimestamp {
-    buffer: [u8; TIMESTAMP_BUFFER_LEN],
-    len: usize,
+    buffer: ArrayString<TIMESTAMP_BUFFER_LEN>,
 }
 
 impl FormattedTimestamp {
@@ -405,8 +394,7 @@ impl FormattedTimestamp {
     #[inline]
     #[must_use]
     pub(crate) fn new(timestamp: &DateTime<Utc>) -> Self {
-        let mut buffer = [0u8; TIMESTAMP_BUFFER_LEN];
-        let mut index = 0;
+        let mut buffer = ArrayString::new();
 
         let dt = timestamp.naive_utc();
         let date = dt.date();
@@ -414,31 +402,31 @@ impl FormattedTimestamp {
 
         if (0..=9_999).contains(&year) {
             let year = year.cast_unsigned();
-            push_pair(&mut buffer, &mut index, year / 100);
-            push_pair(&mut buffer, &mut index, year % 100);
+            push_pair(&mut buffer, year / 100);
+            push_pair(&mut buffer, year % 100);
         } else {
             // ISO 8601 requires an explicit sign and at least 4 digits for out-of-range years,
             // matching chrono's `write!(w, "{year:+05}")`.
-            push_byte(&mut buffer, &mut index, if year < 0 { b'-' } else { b'+' });
+            buffer.push_str(if year < 0 { "-" } else { "+" });
             let mut abs_year = year.unsigned_abs();
-            let mut digits = [0u8; 10];
+            let mut digits = [0u32; 10];
             let mut count = 0;
             while abs_year > 0 || count < 4 {
-                digits[count] = DIGITS[(abs_year % 10) as usize];
+                digits[count] = abs_year % 10;
                 abs_year /= 10;
                 count += 1;
             }
             while count > 0 {
                 count -= 1;
-                push_byte(&mut buffer, &mut index, digits[count]);
+                push_digit(&mut buffer, digits[count]);
             }
         }
 
-        push_byte(&mut buffer, &mut index, b'-');
-        push_pair(&mut buffer, &mut index, date.month());
-        push_byte(&mut buffer, &mut index, b'-');
-        push_pair(&mut buffer, &mut index, date.day());
-        push_byte(&mut buffer, &mut index, b'T');
+        buffer.push_str("-");
+        push_pair(&mut buffer, date.month());
+        buffer.push_str("-");
+        push_pair(&mut buffer, date.day());
+        buffer.push_str("T");
 
         let time = dt.time();
         let mut second = time.second();
@@ -448,33 +436,37 @@ impl FormattedTimestamp {
             nanoseconds -= 1_000_000_000;
         }
 
-        push_pair(&mut buffer, &mut index, time.hour());
-        push_byte(&mut buffer, &mut index, b':');
-        push_pair(&mut buffer, &mut index, time.minute());
-        push_byte(&mut buffer, &mut index, b':');
-        push_pair(&mut buffer, &mut index, second);
+        push_pair(&mut buffer, time.hour());
+        buffer.push_str(":");
+        push_pair(&mut buffer, time.minute());
+        buffer.push_str(":");
+        push_pair(&mut buffer, second);
 
         if nanoseconds != 0 {
-            push_byte(&mut buffer, &mut index, b'.');
+            buffer.push_str(".");
             if nanoseconds.is_multiple_of(1_000_000) {
-                push_digits(&mut buffer, &mut index, nanoseconds / 1_000_000, 3);
+                push_three(&mut buffer, nanoseconds / 1_000_000);
             } else if nanoseconds.is_multiple_of(1_000) {
-                push_digits(&mut buffer, &mut index, nanoseconds / 1_000, 6);
+                let micros = nanoseconds / 1_000;
+                push_three(&mut buffer, micros / 1_000);
+                push_three(&mut buffer, micros % 1_000);
             } else {
-                push_digits(&mut buffer, &mut index, nanoseconds, 9);
+                push_three(&mut buffer, nanoseconds / 1_000_000);
+                let remainder = nanoseconds % 1_000_000;
+                push_three(&mut buffer, remainder / 1_000);
+                push_three(&mut buffer, remainder % 1_000);
             }
         }
-        push_byte(&mut buffer, &mut index, b'Z');
+        buffer.push_str("Z");
 
-        Self { buffer, len: index }
+        Self { buffer }
     }
 
     /// Returns the formatted timestamp slice.
     #[inline]
     #[must_use]
     pub(crate) fn as_str(&self) -> &str {
-        // SAFETY: `Self::new` only writes ASCII digits and punctuation.
-        unsafe { std::str::from_utf8_unchecked(&self.buffer[..self.len]) }
+        self.buffer.as_str()
     }
 }
 
