@@ -4465,6 +4465,7 @@ dependencies = [
  "aes-siv",
  "anyhow",
  "arbitrary",
+ "arrayvec",
  "base16",
  "base62",
  "base64-simd",

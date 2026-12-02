@@ -1,7 +1,9 @@
 use super::ObjectMap;
 use std::{borrow::Cow, fmt};
 
-use crate::value::value::{StdError, Value, timestamp_to_string};
+use crate::value::value::{
+    FormattedTimestamp, StdError, Value, simdutf_bytes_utf8_lossy, timestamp_to_string,
+};
 use bytes::Bytes;
 use ordered_float::NotNan;
 use serde::de::Error as SerdeError;
@@ -18,7 +20,9 @@ impl Value {
             Self::Bytes(bytes) => bytes.clone(), // cloning `Bytes` is cheap
             Self::String(s) => s.as_bytes().clone(), // `ByteString` contains a `Bytes` internally
             Self::Regex(regex) => regex.as_bytes(),
-            Self::Timestamp(timestamp) => Bytes::from(timestamp_to_string(timestamp)),
+            Self::Timestamp(timestamp) => {
+                Bytes::copy_from_slice(FormattedTimestamp::new(timestamp).as_str().as_bytes())
+            }
             Self::Integer(num) => Bytes::from(num.to_string()),
             Self::Float(num) => Bytes::from(num.to_string()),
             Self::Boolean(b) => Bytes::from(b.to_string()),
@@ -66,12 +70,9 @@ impl Serialize for Value {
             Self::Integer(i) => serializer.serialize_i64(*i),
             Self::Float(f) => serializer.serialize_f64(f.into_inner()),
             Self::Boolean(b) => serializer.serialize_bool(*b),
-            Self::Bytes(_) | Self::String(_) => serializer.serialize_str(
-                self.to_str_lossy()
-                    .expect("bytes and string have a text view")
-                    .as_ref(),
-            ),
-            Self::Timestamp(ts) => serializer.serialize_str(&timestamp_to_string(ts)),
+            Self::String(s) => serializer.serialize_str(s.as_ref()),
+            Self::Bytes(b) => serializer.serialize_str(&simdutf_bytes_utf8_lossy(b.as_ref())),
+            Self::Timestamp(ts) => serializer.serialize_str(FormattedTimestamp::new(ts).as_str()),
             Self::Regex(regex) => serializer.serialize_str(regex.as_str()),
             Self::Object(m) => serializer.collect_map(m),
             Self::Array(a) => serializer.collect_seq(a),
@@ -261,6 +262,9 @@ mod test {
     use std::io::Read;
     use std::path::Path;
 
+    use chrono::{DateTime, NaiveDate, SecondsFormat, Utc};
+
+    use super::{FormattedTimestamp, timestamp_to_string};
     use crate::value::Value;
 
     pub fn parse_artifact(path: impl AsRef<Path>) -> std::io::Result<Vec<u8>> {
@@ -348,5 +352,66 @@ mod test {
         let bytes = Value::from_static_bytes(b"hello");
         assert_eq!(serde_json::to_string(&string).unwrap(), r#""hello""#);
         assert_eq!(serde_json::to_string(&bytes).unwrap(), r#""hello""#);
+    }
+
+    #[test]
+    fn bytes_serialize_as_lossy_utf8() {
+        let bytes = Value::from_static_bytes(b"h\xFFllo");
+        assert_eq!(serde_json::to_string(&bytes).unwrap(), "\"h\u{FFFD}llo\"");
+    }
+
+    fn naive_utc(
+        year: i32,
+        month: u32,
+        day: u32,
+        hour: u32,
+        minute: u32,
+        second: u32,
+        nanosecond: u32,
+    ) -> DateTime<Utc> {
+        NaiveDate::from_ymd_opt(year, month, day)
+            .unwrap()
+            .and_hms_nano_opt(hour, minute, second, nanosecond)
+            .unwrap()
+            .and_utc()
+    }
+
+    /// Epoch, pre-epoch, leap days, out-of-range years, leap seconds, and every subsecond precision.
+    fn timestamps() -> Vec<DateTime<Utc>> {
+        vec![
+            DateTime::<Utc>::MIN_UTC,
+            DateTime::<Utc>::MAX_UTC,
+            naive_utc(-262_143, 1, 1, 0, 0, 0, 0),
+            naive_utc(-10_000, 1, 1, 0, 0, 0, 0),
+            naive_utc(-9_999, 12, 31, 23, 59, 59, 0),
+            naive_utc(-1, 12, 31, 23, 59, 59, 0),
+            naive_utc(0, 1, 1, 0, 0, 0, 0),
+            naive_utc(1969, 12, 31, 23, 59, 59, 0),
+            naive_utc(1970, 1, 1, 0, 0, 0, 0),
+            naive_utc(2000, 2, 29, 12, 0, 0, 0),
+            naive_utc(2024, 2, 29, 12, 0, 0, 123_000_000),
+            naive_utc(2024, 2, 29, 12, 0, 0, 123_456_000),
+            naive_utc(2024, 2, 29, 12, 0, 0, 123_456_789),
+            naive_utc(9_999, 12, 31, 23, 59, 59, 999_999_999),
+            naive_utc(10_000, 1, 1, 0, 0, 0, 0),
+            naive_utc(262_142, 12, 31, 23, 59, 59, 999_999_999),
+            naive_utc(2016, 12, 31, 23, 59, 59, 1_000_000_000),
+            naive_utc(2016, 12, 31, 23, 59, 59, 1_500_000_000),
+            naive_utc(2016, 12, 31, 23, 59, 59, 1_123_456_000),
+            naive_utc(2016, 12, 31, 23, 59, 59, 1_123_456_789),
+        ]
+    }
+
+    #[test]
+    fn timestamp_serialization_matches_chrono() {
+        for timestamp in timestamps() {
+            let expected = timestamp.to_rfc3339_opts(SecondsFormat::AutoSi, true);
+            assert_eq!(FormattedTimestamp::new(&timestamp).as_str(), expected);
+            assert_eq!(timestamp_to_string(&timestamp), expected);
+            assert_eq!(
+                serde_json::to_string(&Value::Timestamp(timestamp)).unwrap(),
+                format!("\"{expected}\"")
+            );
+        }
     }
 }
