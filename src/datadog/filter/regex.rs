@@ -14,22 +14,8 @@ pub fn word_regex(to_match: &str) -> Regex {
     .expect("invalid wildcard regex")
 }
 
-/// Returns compiled wildcard regex.
-///
-/// # Panics
-/// Panics if an invalid wildcard regex is provided.
-#[allow(clippy::module_name_repetitions)] // Renaming is a breaking change.
-#[must_use]
-pub fn wildcard_regex(to_match: &str) -> Regex {
-    Regex::new(&format!(
-        "^{}$",
-        regex::escape(to_match).replace("\\*", ".*")
-    ))
-    .expect("invalid wildcard regex")
-}
-
-/// Matches values the same way as [`wildcard_regex`], with plain string comparisons when `*`
-/// only appears at the ends of the pattern.
+/// Matches wildcard patterns, with plain string comparisons when `*` only appears at the ends of
+/// the pattern.
 #[derive(Clone, Debug)]
 pub struct WildcardMatcher(Strategy);
 
@@ -51,7 +37,12 @@ impl WildcardMatcher {
         let literal = without_leading.trim_end_matches('*');
         // The `\n` checks in `is_match` assume the literal holds none.
         if literal.contains(['*', '\n']) {
-            return Self(Strategy::Regex(wildcard_regex(to_match)));
+            let re = Regex::new(&format!(
+                "^{}$",
+                regex::escape(to_match).replace("\\*", ".*")
+            ))
+            .expect("invalid wildcard regex");
+            return Self(Strategy::Regex(re));
         }
 
         let leading = without_leading.len() < to_match.len();
@@ -89,13 +80,18 @@ mod test {
 
     proptest::proptest! {
         #[test]
-        fn wildcard_matcher_agrees_with_wildcard_regex(
+        fn wildcard_matcher_agrees_with_regex(
             pattern in "[ab*?\n]{0,6}",
             value in "[ab?\n]{0,8}",
         ) {
+            let reference = Regex::new(&format!(
+                "^{}$",
+                regex::escape(&pattern).replace("\\*", ".*")
+            ))
+            .expect("invalid wildcard regex");
             proptest::prop_assert_eq!(
                 WildcardMatcher::new(&pattern).is_match(&value),
-                wildcard_regex(&pattern).is_match(&value),
+                reference.is_match(&value),
             );
         }
     }
