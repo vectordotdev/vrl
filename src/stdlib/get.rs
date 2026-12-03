@@ -129,28 +129,35 @@ fn resolve_with_path<'a>(
     path: impl ValuePath<'a>,
 ) -> Resolved {
     match value {
-        ValueSource::External(target_path) => Ok(ctx
-            .target()
-            .target_get(target_path)
-            .ok()
-            .flatten()
-            .and_then(|v| v.get(path))
-            .cloned()
-            .unwrap_or(Value::Null)),
+        ValueSource::External(target_path) => {
+            ctx.checkpoint()?;
+            Ok(ctx
+                .target()
+                .target_get(target_path)
+                .ok()
+                .flatten()
+                .and_then(|v| v.get(path))
+                .cloned()
+                .unwrap_or(Value::Null))
+        }
         ValueSource::Variable {
             ident,
             path: var_path,
-        } => Ok(ctx
-            .state()
-            .variable(ident)
-            .and_then(|v| v.get(var_path))
-            .and_then(|v| v.get(path))
-            .cloned()
-            .unwrap_or(Value::Null)),
+        } => {
+            ctx.checkpoint()?;
+            Ok(ctx
+                .state()
+                .variable(ident)
+                .and_then(|v| v.get(var_path))
+                .and_then(|v| v.get(path))
+                .cloned()
+                .unwrap_or(Value::Null))
+        }
         ValueSource::OwnedQuery {
             expr,
             path: query_path,
         } => {
+            ctx.checkpoint()?;
             let mut v = expr.resolve(ctx)?;
             Ok(v.get_mut(query_path)
                 .and_then(|sub| sub.get_mut(path))
@@ -316,11 +323,15 @@ impl GetFn {
 impl FunctionExpression for GetFn {
     fn resolve(&self, ctx: &mut Context) -> Resolved {
         match &self.path {
-            ConstOrExpr::Const(const_path) => resolve_with_path(&self.value, ctx, const_path),
+            ConstOrExpr::Const(const_path) => {
+                ctx.checkpoint()?;
+                resolve_with_path(&self.value, ctx, const_path)
+            }
             ConstOrExpr::Expr(path_expr) => {
                 let path_value = path_expr.resolve(ctx)?;
                 match &self.value {
                     ValueSource::External(target_path) => {
+                        ctx.checkpoint()?;
                         let segments = extract_validated_segments(path_value)?;
                         Ok(ctx
                             .target()
@@ -335,6 +346,7 @@ impl FunctionExpression for GetFn {
                         ident,
                         path: var_path,
                     } => {
+                        ctx.checkpoint()?;
                         let segments = extract_validated_segments(path_value)?;
                         Ok(ctx
                             .state()
@@ -348,6 +360,7 @@ impl FunctionExpression for GetFn {
                         expr,
                         path: query_path,
                     } => {
+                        ctx.checkpoint()?;
                         let mut owned = expr.resolve(ctx)?;
                         let segments = extract_validated_segments(path_value)?;
                         Ok(owned
@@ -808,5 +821,242 @@ mod tests {
             fn_expr.type_def(&state::TypeState::default()),
             TypeDef::any().fallible()
         );
+    }
+
+    struct BreakAt {
+        checkpoint: usize,
+        break_at: usize,
+    }
+
+    impl BreakAt {
+        fn new(break_at: usize) -> Self {
+            Self {
+                checkpoint: 0,
+                break_at,
+            }
+        }
+    }
+
+    impl crate::compiler::runtime::ExecutionControl for BreakAt {
+        fn checkpoint(&mut self) -> std::ops::ControlFlow<()> {
+            self.checkpoint += 1;
+            if self.checkpoint >= self.break_at {
+                std::ops::ControlFlow::Break(())
+            } else {
+                std::ops::ControlFlow::Continue(())
+            }
+        }
+    }
+
+    #[derive(Debug)]
+    struct CountingTarget {
+        inner: crate::compiler::TargetValue,
+        reads: std::cell::RefCell<Vec<OwnedTargetPath>>,
+    }
+
+    impl CountingTarget {
+        fn new(value: Value) -> Self {
+            Self {
+                inner: crate::compiler::TargetValue {
+                    value,
+                    metadata: value!({}),
+                    secrets: crate::value::Secrets::default(),
+                },
+                reads: std::cell::RefCell::new(Vec::new()),
+            }
+        }
+
+        fn reads(&self) -> Vec<OwnedTargetPath> {
+            self.reads.borrow().clone()
+        }
+    }
+
+    impl crate::compiler::SecretTarget for CountingTarget {
+        fn get_secret(&self, key: &str) -> Option<&str> {
+            self.inner.get_secret(key)
+        }
+
+        fn insert_secret(&mut self, key: &str, value: &str) {
+            self.inner.insert_secret(key, value);
+        }
+
+        fn remove_secret(&mut self, key: &str) {
+            self.inner.remove_secret(key);
+        }
+    }
+
+    impl crate::compiler::Target for CountingTarget {
+        fn target_insert(&mut self, path: &OwnedTargetPath, value: Value) -> Result<(), String> {
+            self.inner.target_insert(path, value)
+        }
+
+        fn target_get(&self, path: &OwnedTargetPath) -> Result<Option<&Value>, String> {
+            self.reads.borrow_mut().push(path.clone());
+            self.inner.target_get(path)
+        }
+
+        fn target_get_mut(&mut self, path: &OwnedTargetPath) -> Result<Option<&mut Value>, String> {
+            self.inner.target_get_mut(path)
+        }
+
+        fn target_remove(
+            &mut self,
+            path: &OwnedTargetPath,
+            compact: bool,
+        ) -> Result<Option<Value>, String> {
+            self.inner.target_remove(path, compact)
+        }
+    }
+
+    #[test]
+    fn preserves_argument_checkpoints_with_execution_control() {
+        use crate::compiler::runtime::{Runtime, Terminate};
+        use crate::owned_value_path;
+
+        let fns = crate::stdlib::all();
+        let tz = crate::compiler::TimeZone::default();
+
+        // 1. Precompiled constant path: get!(., ["value"])
+        let const_program = crate::compiler::compile(r#"get!(., ["value"])"#, &fns)
+            .expect("const program should compile")
+            .program;
+
+        // Break at checkpoint 2: before evaluating ["value"]
+        let mut target = CountingTarget::new(value!({"value": 7}));
+        let mut runtime = Runtime::default();
+        let mut control = BreakAt::new(2);
+        assert_eq!(
+            runtime.resolve_with_control(&mut target, &const_program, &tz, &mut control),
+            Err(Terminate::Interrupted)
+        );
+        assert_eq!(control.checkpoint, 2);
+        assert_eq!(target.reads(), vec![OwnedTargetPath::event_root()]);
+
+        // Break at checkpoint 3: before reading `.`
+        let mut target = CountingTarget::new(value!({"value": 7}));
+        let mut runtime = Runtime::default();
+        let mut control = BreakAt::new(3);
+        assert_eq!(
+            runtime.resolve_with_control(&mut target, &const_program, &tz, &mut control),
+            Err(Terminate::Interrupted)
+        );
+        assert_eq!(control.checkpoint, 3);
+        assert_eq!(target.reads(), vec![OwnedTargetPath::event_root()]);
+
+        // Break at checkpoint 4: completes after 3 checkpoints (call, path, value)
+        let mut target = CountingTarget::new(value!({"value": 7}));
+        let mut runtime = Runtime::default();
+        let mut control = BreakAt::new(4);
+        assert_eq!(
+            runtime.resolve_with_control(&mut target, &const_program, &tz, &mut control),
+            Ok(value!(7))
+        );
+        assert_eq!(control.checkpoint, 3);
+        assert_eq!(
+            target.reads(),
+            vec![OwnedTargetPath::event_root(), OwnedTargetPath::event_root()]
+        );
+
+        // 2. Dynamic path: get!(., .lookup)
+        let dyn_program = crate::compiler::compile("get!(., .lookup)", &fns)
+            .expect("dynamic program should compile")
+            .program;
+
+        // Break at checkpoint 3: after reading `.lookup`, just before reading `.`
+        let mut target = CountingTarget::new(value!({"value": 7, "lookup": ["value"]}));
+        let mut runtime = Runtime::default();
+        let mut control = BreakAt::new(3);
+        assert_eq!(
+            runtime.resolve_with_control(&mut target, &dyn_program, &tz, &mut control),
+            Err(Terminate::Interrupted)
+        );
+        assert_eq!(control.checkpoint, 3);
+        assert_eq!(
+            target.reads(),
+            vec![
+                OwnedTargetPath::event_root(),
+                OwnedTargetPath::event(owned_value_path!("lookup")),
+            ]
+        );
+
+        // Break at checkpoint 4: completes after 3 checkpoints
+        let mut target = CountingTarget::new(value!({"value": 7, "lookup": ["value"]}));
+        let mut runtime = Runtime::default();
+        let mut control = BreakAt::new(4);
+        assert_eq!(
+            runtime.resolve_with_control(&mut target, &dyn_program, &tz, &mut control),
+            Ok(value!(7))
+        );
+        assert_eq!(control.checkpoint, 3);
+
+        // 3. Variable source preserves value argument checkpoint
+        let var_setup = crate::compiler::compile("var = .", &fns)
+            .expect("var setup should compile")
+            .program;
+        let var_state = var_setup.final_type_info().state;
+        let var_const_program = crate::compiler::compile_with_state(
+            r#"get!(var, ["value"])"#,
+            &fns,
+            &var_state,
+            crate::compiler::CompileConfig::default(),
+        )
+        .expect("var const program should compile")
+        .program;
+        let var_dyn_program = crate::compiler::compile_with_state(
+            "get!(var, .lookup)",
+            &fns,
+            &var_state,
+            crate::compiler::CompileConfig::default(),
+        )
+        .expect("var dyn program should compile")
+        .program;
+
+        for program in [&var_const_program, &var_dyn_program] {
+            let mut target = CountingTarget::new(value!({"value": 7, "lookup": ["value"]}));
+            let mut runtime = Runtime::default();
+            runtime
+                .resolve(&mut target, &var_setup, &tz)
+                .expect("var setup should succeed");
+
+            let mut control = BreakAt::new(3);
+            assert_eq!(
+                runtime.resolve_with_control(&mut target, program, &tz, &mut control),
+                Err(Terminate::Interrupted)
+            );
+            assert_eq!(control.checkpoint, 3);
+
+            let mut control = BreakAt::new(4);
+            assert_eq!(
+                runtime.resolve_with_control(&mut target, program, &tz, &mut control),
+                Ok(value!(7))
+            );
+        }
+
+        // 4. OwnedQuery source (`{"a": {}}.a`) preserves query argument checkpoint
+        let owned_query_program = crate::compiler::compile(r#"get!({"a": {}}.a, .lookup)"#, &fns)
+            .expect("owned query program should compile")
+            .program;
+        let mut target = CountingTarget::new(value!({"lookup": ["value"]}));
+        let mut runtime = Runtime::default();
+        let mut control = BreakAt::new(3);
+        assert_eq!(
+            runtime.resolve_with_control(&mut target, &owned_query_program, &tz, &mut control),
+            Err(Terminate::Interrupted)
+        );
+        assert_eq!(control.checkpoint, 3);
+
+        let mut control = BreakAt::new(4);
+        assert_eq!(
+            runtime.resolve_with_control(&mut target, &owned_query_program, &tz, &mut control),
+            Err(Terminate::Interrupted)
+        );
+        assert_eq!(control.checkpoint, 4);
+
+        let mut control = BreakAt::new(5);
+        assert_eq!(
+            runtime.resolve_with_control(&mut target, &owned_query_program, &tz, &mut control),
+            Ok(Value::Null)
+        );
+        assert_eq!(control.checkpoint, 4);
     }
 }
