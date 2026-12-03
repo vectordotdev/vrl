@@ -906,7 +906,7 @@ mod tests {
     }
 
     #[test]
-    fn preserves_argument_checkpoints_with_execution_control() {
+    fn preserves_external_argument_checkpoints_with_execution_control() {
         use crate::compiler::runtime::{Runtime, Terminate};
         use crate::owned_value_path;
 
@@ -985,8 +985,16 @@ mod tests {
             Ok(value!(7))
         );
         assert_eq!(control.checkpoint, 3);
+    }
 
-        // 3. Variable source preserves value argument checkpoint
+    #[test]
+    fn preserves_variable_and_owned_query_checkpoints_with_execution_control() {
+        use crate::compiler::runtime::{Runtime, Terminate};
+
+        let fns = crate::stdlib::all();
+        let tz = crate::compiler::TimeZone::default();
+
+        // Variable source preserves value argument checkpoint for const and dynamic paths
         let var_setup = crate::compiler::compile("var = .", &fns)
             .expect("var setup should compile")
             .program;
@@ -1029,7 +1037,7 @@ mod tests {
             );
         }
 
-        // 4. OwnedQuery source (`{"a": {}}.a`) preserves query argument checkpoint
+        // OwnedQuery source (`{"a": {}}.a`) preserves query argument checkpoint
         let owned_query_program = crate::compiler::compile(r#"get!({"a": {}}.a, .lookup)"#, &fns)
             .expect("owned query program should compile")
             .program;
