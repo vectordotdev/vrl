@@ -332,12 +332,9 @@ impl FunctionExpression for GetFn {
                 match &self.value {
                     ValueSource::External(target_path) => {
                         ctx.checkpoint()?;
+                        let target = ctx.target().target_get(target_path).ok().flatten();
                         let segments = extract_validated_segments(path_value)?;
-                        Ok(ctx
-                            .target()
-                            .target_get(target_path)
-                            .ok()
-                            .flatten()
+                        Ok(target
                             .and_then(|v| v.get(BorrowedValuePath(&segments)))
                             .cloned()
                             .unwrap_or(Value::Null))
@@ -1058,5 +1055,70 @@ mod tests {
             Ok(Value::Null)
         );
         assert_eq!(control.checkpoint, 4);
+    }
+
+    #[test]
+    fn reads_external_target_before_validating_path_segments() {
+        use crate::compiler::runtime::{Runtime, Terminate};
+        use crate::owned_value_path;
+
+        let fns = crate::stdlib::all();
+        let tz = crate::compiler::TimeZone::default();
+
+        // 1. Invalid segment type in constant-like array: get!(.nested, ["value", true])
+        let invalid_seg_program =
+            crate::compiler::compile(r#"get!(.nested, ["value", true])"#, &fns)
+                .expect("program should compile")
+                .program;
+        let mut target = CountingTarget::new(value!({"nested": {"value": 7}}));
+        let mut state = crate::compiler::state::RuntimeState::default();
+        let mut ctx = Context::new(&mut target, &mut state, &tz);
+        let err = invalid_seg_program
+            .resolve(&mut ctx)
+            .expect_err("invalid segment must fail");
+        assert!(
+            err.to_string()
+                .contains("path segment must be either string or integer, not boolean"),
+            "unexpected error: {err}"
+        );
+        assert_eq!(
+            target.reads(),
+            vec![OwnedTargetPath::event(owned_value_path!("nested"))]
+        );
+
+        // 2. Non-array dynamic path: get!(.nested, .bad_path)
+        let non_array_program = crate::compiler::compile("get!(.nested, .bad_path)", &fns)
+            .expect("program should compile")
+            .program;
+        let mut target =
+            CountingTarget::new(value!({"nested": {"value": 7}, "bad_path": "not_an_array"}));
+        let mut state = crate::compiler::state::RuntimeState::default();
+        let mut ctx = Context::new(&mut target, &mut state, &tz);
+        let err = non_array_program
+            .resolve(&mut ctx)
+            .expect_err("non-array path must fail");
+        assert!(
+            err.to_string().contains("expected array"),
+            "unexpected error: {err}"
+        );
+        assert_eq!(
+            target.reads(),
+            vec![
+                OwnedTargetPath::event(owned_value_path!("bad_path")),
+                OwnedTargetPath::event(owned_value_path!("nested")),
+            ]
+        );
+
+        // 3. Interruption at the `.nested` checkpoint still happens before reading `.nested`
+        let mut target = CountingTarget::new(value!({"nested": {"value": 7}}));
+        let mut runtime = Runtime::default();
+        // Checkpoints: 1 = get!, 2 = ["value", true], 3 = "value", 4 = true, 5 = .nested
+        let mut control = BreakAt::new(5);
+        assert_eq!(
+            runtime.resolve_with_control(&mut target, &invalid_seg_program, &tz, &mut control),
+            Err(Terminate::Interrupted)
+        );
+        assert_eq!(control.checkpoint, 5);
+        assert_eq!(target.reads(), vec![OwnedTargetPath::event_root()]);
     }
 }
