@@ -78,10 +78,6 @@ impl Function for ParseDdtags {
         Category::Parse.as_ref()
     }
 
-    fn internal_failure_reasons(&self) -> &'static [&'static str] {
-        &["`value` is not a string."]
-    }
-
     fn return_kind(&self) -> u16 {
         kind::OBJECT
     }
@@ -110,22 +106,22 @@ impl Function for ParseDdtags {
         &[
             example! {
                 title: "Parse Datadog tags (multivalue, default)",
-                source: r#"parse_ddtags!("env:prod,host:server1")"#,
+                source: r#"parse_ddtags("env:prod,host:server1")"#,
                 result: Ok(r#"{"env": ["prod"], "host": ["server1"]}"#),
             },
             example! {
                 title: "Parse Datadog tags with duplicate keys",
-                source: r#"parse_ddtags!("env:prod,host:a,host:b")"#,
+                source: r#"parse_ddtags("env:prod,host:a,host:b")"#,
                 result: Ok(r#"{"env": ["prod"], "host": ["a", "b"]}"#),
             },
             example! {
                 title: "Parse Datadog tags (single-value mode)",
-                source: r#"parse_ddtags!("env:prod,host:a,host:b", multivalue: false)"#,
+                source: r#"parse_ddtags("env:prod,host:a,host:b", multivalue: false)"#,
                 result: Ok(r#"{"env": "prod", "host": "a"}"#),
             },
             example! {
                 title: "Standalone keys and colons in values",
-                source: r#"parse_ddtags!("novalue,url:https://example.com:8080/path", multivalue: false)"#,
+                source: r#"parse_ddtags("novalue,url:https://example.com:8080/path", multivalue: false)"#,
                 result: Ok(r#"{"novalue": true, "url": "https://example.com:8080/path"}"#),
             },
         ]
@@ -170,7 +166,6 @@ fn type_def() -> TypeDef {
     TypeDef::object(Collection::from_unknown(
         scalar.clone() | Kind::array(Collection::from_unknown(scalar)),
     ))
-    .fallible()
 }
 
 #[cfg(test)]

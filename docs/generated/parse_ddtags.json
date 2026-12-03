@@ -31,13 +31,10 @@
       "When `multivalue` is `false`, returns an object mapping each key to a single string (or boolean). Duplicate keys are resolved in favor of the first occurrence."
     ]
   },
-  "internal_failure_reasons": [
-    "`value` is not a string."
-  ],
   "examples": [
     {
       "title": "Parse Datadog tags (multivalue, default)",
-      "source": "parse_ddtags!(\"env:prod,host:server1\")",
+      "source": "parse_ddtags(\"env:prod,host:server1\")",
       "return": {
         "env": [
           "prod"
@@ -49,7 +46,7 @@
     },
     {
       "title": "Parse Datadog tags with duplicate keys",
-      "source": "parse_ddtags!(\"env:prod,host:a,host:b\")",
+      "source": "parse_ddtags(\"env:prod,host:a,host:b\")",
       "return": {
         "env": [
           "prod"
@@ -62,7 +59,7 @@
     },
     {
       "title": "Parse Datadog tags (single-value mode)",
-      "source": "parse_ddtags!(\"env:prod,host:a,host:b\", multivalue: false)",
+      "source": "parse_ddtags(\"env:prod,host:a,host:b\", multivalue: false)",
       "return": {
         "env": "prod",
         "host": "a"
@@ -70,7 +67,7 @@
     },
     {
       "title": "Standalone keys and colons in values",
-      "source": "parse_ddtags!(\"novalue,url:https://example.com:8080/path\", multivalue: false)",
+      "source": "parse_ddtags(\"novalue,url:https://example.com:8080/path\", multivalue: false)",
       "return": {
         "novalue": true,
         "url": "https://example.com:8080/path"

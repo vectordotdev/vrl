@@ -1,0 +1,4 @@
+# result: { "tags": { "env": ["prod"] } }
+
+.tags = parse_ddtags("env:prod")
+.

@@ -59,7 +59,7 @@ custom_metric_prefix:payments.gateway,\
 git_repository:github.com/example-org/payment-gateway-service,\
 oncall_schedule:payments-primary-rotation-2024";
 
-const NATIVE: &str = ".parsed = parse_ddtags!(string!(.ddtags))";
+const NATIVE: &str = ".parsed = parse_ddtags(string!(.ddtags))";
 
 const PURE_VRL: &str = r#"
     result = {}
