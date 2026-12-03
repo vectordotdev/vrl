@@ -1,6 +1,6 @@
 [package]
 name = "vrl"
-version = "0.39.0"
+version = "0.40.0"
 authors = ["Vector Contributors <vector@datadoghq.com>"]
 edition = "2024"
 license = "MPL-2.0"
@@ -44,7 +44,7 @@ clap = { version = "4", features = ["derive"] }
 default = ["compiler", "stdlib", "datadog", "cli", "enable_env_functions", "enable_system_functions", "enable_network_functions", "enable_crypto_functions"]
 
 # Contains the primary data type used in VRL, along with path types. Useful for crates that work with VRL values without needing the full compiler.
-value = ["dep:bytes", "dep:bytestring", "dep:regex", "dep:ordered-float", "dep:chrono", "dep:serde_json", "dep:simdutf8", "dep:serde", "dep:snafu"]
+value = ["dep:arrayvec", "dep:bytes", "dep:bytestring", "dep:regex", "dep:ordered-float", "dep:chrono", "dep:serde_json", "dep:simdutf8", "dep:serde", "dep:snafu"]
 
 # Contains the core functionality of VRL: compiling and running VRL programs, parser, and diagnostics.
 compiler = ["value", "dep:chrono-tz", "dep:thiserror", "dep:dyn-clone", "dep:indoc", "dep:lalrpop-util", "dep:codespan-reporting", "dep:termcolor"]
@@ -176,6 +176,7 @@ cfg-if = "1"
 # Optional dependencies
 nu-ansi-term = { version = "0.50", optional = true }
 arbitrary = { version = "1", optional = true, features = ["derive"] }
+arrayvec = { version = "0.7", default-features = false, optional = true }
 base16 = { version = "0.2", optional = true }
 base62 = { version = "2.2.1", optional = true }
 base64-simd = { version = "0.8", optional = true }
@@ -259,7 +260,7 @@ xxhash-rust = { version = "0.8", optional = true, features = [
 ] }
 community-id = { version = "0.2", optional = true }
 
-zstd = { version = "0.14.3", default-features = false, features = ["wasm"], optional = true }
+zstd = { version = "0.14.4", default-features = false, features = ["wasm"], optional = true }
 
 # Cryptography
 aes = { version = "0.9", optional = true }
@@ -348,6 +349,11 @@ harness = false
 
 [[bench]]
 name = "value_insert"
+harness = false
+required-features = ["value"]
+
+[[bench]]
+name = "value_serde"
 harness = false
 required-features = ["value"]
 

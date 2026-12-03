@@ -11,6 +11,7 @@ const FRAGMENT_TYPES: &[(&str, &str)] = &[
     ("deprecation", "Deprecations"),
     ("feature", "New Features"),
     ("enhancement", "Enhancements"),
+    ("perf", "Performance Improvements"),
     ("fix", "Fixes"),
 ];
 
@@ -620,7 +621,7 @@ mod tests {
         run_command("git", ["config", "commit.gpgsign", "false"], repo).unwrap();
 
         let original = changelog_dir.join("original.enhancement.md");
-        let renamed = changelog_dir.join("renamed.enhancement.md");
+        let renamed = changelog_dir.join("renamed.perf.md");
         fs::write(
             &original,
             "Original entry.\nIt documents the first behavior.\nIt includes more detail.\n",
@@ -639,7 +640,7 @@ mod tests {
             [
                 "mv",
                 "changelog.d/original.enhancement.md",
-                "changelog.d/renamed.enhancement.md",
+                "changelog.d/renamed.perf.md",
             ],
             repo,
         )
@@ -649,7 +650,7 @@ mod tests {
             "Original entry.\nIt documents the first behavior.\nIt includes more detail.\nOne extra detail.\n",
         )
         .unwrap();
-        run_command("git", ["add", "changelog.d/renamed.enhancement.md"], repo).unwrap();
+        run_command("git", ["add", "changelog.d/renamed.perf.md"], repo).unwrap();
         run_command(
             "git",
             [
@@ -1069,6 +1070,42 @@ mod tests {
             setup_git_check_repo(&[("fix-something.fix.md", "Fixed something.\n\nauthors: alice")]);
         let result = Changelog::new(dir.path()).check_fragments();
         assert!(result.is_ok(), "{result:?}");
+    }
+
+    #[test]
+    fn performance_fragment_validates_and_renders_with_attribution() {
+        let dir = setup_git_check_repo(&[
+            (
+                "enhancement.enhancement.md",
+                "An enhancement.\n\nauthors: alice\n",
+            ),
+            (
+                "fewer-allocations.perf.md",
+                "Avoid unnecessary allocations.\n\nauthors: alice bob\n",
+            ),
+            ("fix.fix.md", "A fix.\n\nauthors: bob\n"),
+        ]);
+        let changelog = Changelog::new(dir.path());
+        changelog.check_fragments().unwrap();
+
+        let section = changelog
+            .generate_section(
+                &semver::Version::new(1, 0, 0),
+                PullRequestMetadata::Required,
+            )
+            .unwrap();
+        let enhancement = section.find("### Enhancements\n").unwrap();
+        let performance = section.find("### Performance Improvements\n").unwrap();
+        let fix = section.find("### Fixes\n").unwrap();
+        assert!(enhancement < performance && performance < fix, "{section}");
+        let expected = indoc! {"
+            ### Performance Improvements
+
+            - Avoid unnecessary allocations.
+
+              *Thanks to [alice](https://github.com/alice), [bob](https://github.com/bob) for contributing PR [#42](https://github.com/vectordotdev/vrl/pull/42)!*
+        "};
+        assert_eq!(section[performance..fix].trim(), expected.trim());
     }
 
     #[test]
