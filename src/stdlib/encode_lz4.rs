@@ -1,5 +1,5 @@
 use crate::compiler::prelude::*;
-use lz4_flex::block::{compress, compress_prepend_size};
+use lz4rip::block::compress;
 use nom::AsBytes;
 
 static DEFAULT_PREPEND_SIZE: Value = Value::Boolean(true);
@@ -17,7 +17,9 @@ const PARAMETERS: &[Parameter] = &[
 fn encode_lz4(value: Value, prepend_size: bool) -> Resolved {
     let value = value.try_bytes()?;
     if prepend_size {
-        let encoded = compress_prepend_size(value.as_bytes());
+        // The original size as a little-endian u32, then the block.
+        let size = u32::try_from(value.len()).map_err(|_| "value is too large for a u32 size")?;
+        let encoded = [&size.to_le_bytes()[..], &compress(value.as_bytes())].concat();
         return Ok(Value::Bytes(encoded.into()));
     }
     let encoded = compress(value.as_bytes());
