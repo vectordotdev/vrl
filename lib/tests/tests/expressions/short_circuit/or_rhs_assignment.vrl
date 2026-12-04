@@ -1,0 +1,15 @@
+# object: { "truthy": "hello" }
+# result: [["fallback", { "bytes": true, "null": true }], ["STR", { "bytes": true, "null": true }]]
+
+# When the left-hand side is truthy the right-hand side is short-circuited, so `z` is
+# never assigned. It reads as `null` at runtime, so its compiled type must include `null`.
+x = .truthy
+_r1 = x || (z = "str")
+truthy = [upcase(z) ?? "fallback", type_def(z)]
+
+# When the left-hand side is falsy the right-hand side runs and assigns `w`.
+y = .missing
+_r2 = y || (w = "str")
+falsy = [upcase(w) ?? "fallback", type_def(w)]
+
+[truthy, falsy]

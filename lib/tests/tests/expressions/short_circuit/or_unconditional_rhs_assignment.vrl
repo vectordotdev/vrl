@@ -1,0 +1,12 @@
+# result: [["STR", { "bytes": true }], ["OTHER", { "bytes": true }]]
+
+# `false || ...` always resolves the right-hand side, so `z` is assigned unconditionally
+# and its type must not be widened with `null`.
+_r1 = false || (z = "str")
+first = [upcase(z), type_def(z)]
+
+# `null || ...` always resolves the right-hand side, so `w` is assigned unconditionally.
+_r2 = null || (w = "other")
+second = [upcase(w), type_def(w)]
+
+[first, second]

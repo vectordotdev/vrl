@@ -1,0 +1,8 @@
+# object: { "a": 5 }
+# result: ["fallback", { "bytes": true, "null": true }]
+
+# `to_int` succeeds, so the coalesced right-hand side is never resolved and `z` is
+# never assigned. It reads as `null` at runtime, so its type must include `null`.
+_r = to_int(.a) ?? (z = "str")
+
+[upcase(z) ?? "fallback", type_def(z)]
