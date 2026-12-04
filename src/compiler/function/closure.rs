@@ -1,10 +1,6 @@
 use std::collections::BTreeMap;
 
-use crate::compiler::{
-    Context, ExpressionError,
-    state::RuntimeState,
-    value::{Kind, VrlValueConvert},
-};
+use crate::compiler::{Context, ExpressionError, state::RuntimeState, value::Kind};
 use crate::parser::ast::Ident;
 use crate::value::{
     KeyString, Value,

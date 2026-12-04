@@ -201,7 +201,7 @@ impl Function for ValidateJsonSchema {
 #[cfg(not(target_arch = "wasm32"))]
 mod non_wasm {
     use super::{
-        Context, Expression, FunctionExpression, Resolved, TypeDef, VrlValueConvert, state,
+        Context, Expression, FunctionExpression, Resolved, TypeDef, state,
     };
     use crate::prelude::ExpressionError;
     use crate::stdlib::json_utils::bom::StripBomFromUTF8;

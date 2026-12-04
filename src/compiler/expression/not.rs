@@ -6,7 +6,7 @@ use crate::compiler::{
     Context, Expression, Span, TypeDef,
     expression::{Expr, Resolved},
     parser::Node,
-    value::{Kind, VrlValueConvert},
+    value::Kind,
 };
 use crate::diagnostic::{DiagnosticMessage, Label, Note, Urls};
 
