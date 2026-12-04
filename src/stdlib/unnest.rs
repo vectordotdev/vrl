@@ -427,8 +427,7 @@ mod tests {
         let state = TypeState { local, external };
 
         let tz = TimeZone::default();
-        for (object, expected, func, expected_typedef) in cases {
-            let mut object = object.clone();
+        for (mut object, expected, func, expected_typedef) in cases {
             let mut runtime_state = state::RuntimeState::default();
             let mut ctx = Context::new(&mut object, &mut runtime_state, &tz);
 

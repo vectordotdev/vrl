@@ -36,6 +36,7 @@ uninlined_format_args = "warn"
 borrow_as_ptr = "warn"
 checked_conversions = "warn"
 ptr_as_ptr = "warn"
+redundant_clone = "warn"
 
 [workspace.dependencies]
 clap = { version = "4", features = ["derive"] }
