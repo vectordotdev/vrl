@@ -1,35 +1,24 @@
-use std::io::Write;
-use std::process::{Command, Stdio};
+#![cfg(all(feature = "cli", feature = "stdlib"))]
+
+mod common;
+
+use common::run_vrl;
 
 const BANNER_MARKER: &str = "VECTOR    REMAP    LANGUAGE";
 
 fn run_vrl_repl(input: Option<&str>, args: &[&str]) -> String {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_vrl"))
-        .args(args)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("failed to spawn vrl process");
-
-    let mut stdin = child
-        .stdin
-        .take()
-        .expect("failed to take stdin for child vrl cli");
-
-    if let Some(input) = input {
-        stdin
-            .write_all(format!("{input}\n").as_bytes())
-            .expect("failed to write input to stdin");
-    }
-
-    // Send "exit" to close the REPL
-    stdin
-        .write_all(b"exit\n")
-        .expect("failed to write to stdin");
-
-    let output = child.wait_with_output().expect("failed to wait on child");
-    String::from_utf8_lossy(&output.stdout).to_string()
+    let input = match input {
+        Some(input) => format!("{input}\nexit\n"),
+        None => "exit\n".to_owned(),
+    };
+    let output = run_vrl(args, &input);
+    assert!(
+        output.status.success(),
+        "vrl exited with {}:\n{}",
+        output.status,
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8(output.stdout).expect("vrl stdout should be UTF-8")
 }
 
 #[test]
@@ -49,28 +38,70 @@ fn nan_arithmetic_error_can_be_coalesced() {
 }
 
 #[test]
-fn without_quiet_flag_prints_banner() {
-    let stdout = run_vrl_repl(None, &[]);
-    assert!(
-        stdout.contains(BANNER_MARKER),
-        "Expected banner to be printed without --quiet flag.\nStdout was:\n{stdout}"
+fn quiet_flags_control_the_startup_banner() {
+    let cases: &[(&[&str], bool)] = &[(&[], true), (&["--quiet"], false), (&["-q"], false)];
+
+    for &(args, show_banner) in cases {
+        let stdout = run_vrl_repl(None, args);
+        assert_eq!(
+            stdout.contains(BANNER_MARKER),
+            show_banner,
+            "{args:?}: {stdout}"
+        );
+    }
+}
+
+#[test]
+fn navigates_input_events_and_preserves_edits() {
+    let stdout = run_vrl_repl(
+        Some(".reviewed = true\nnext\nnext\nnext\nprev\nprev"),
+        &["--quiet", "--input", "tests/data/cli/events.jsonl"],
+    );
+
+    assert_eq!(
+        stdout,
+        concat!(
+            "true\n\n",
+            "{ \"id\": 2 }\n\n",
+            "null\n\n",
+            "null\n\n",
+            "{ \"id\": 2 }\n\n",
+            "{ \"id\": 1, \"reviewed\": true }\n\n",
+        )
     );
 }
 
 #[test]
-fn with_quiet_long_flag_suppresses_banner() {
-    let stdout = run_vrl_repl(None, &["--quiet"]);
-    assert!(
-        !stdout.contains(BANNER_MARKER),
-        "Expected banner to be suppressed with --quiet flag.\nStdout was:\n{stdout}"
-    );
+fn keeps_session_variables_after_a_compile_error() {
+    let stdout = run_vrl_repl(Some("count = 3\nmissing_variable\ncount"), &["--quiet"]);
+
+    assert!(stdout.contains("undefined variable"), "{stdout}");
+    assert!(stdout.ends_with("3\n\n"), "{stdout}");
 }
 
 #[test]
-fn with_quiet_short_flag_suppresses_banner() {
-    let stdout = run_vrl_repl(None, &["-q"]);
+fn help_lists_commands_and_reports_unknown_documentation_topics() {
+    let stdout = run_vrl_repl(
+        Some(concat!(
+            "help\n",
+            "help functions\n",
+            "help docs nonexistent_function\n",
+            "help error unknown_code",
+        )),
+        &["--quiet"],
+    );
+
+    assert!(stdout.contains("VRL REPL commands:"), "{stdout}");
     assert!(
-        !stdout.contains(BANNER_MARKER),
-        "Expected banner to be suppressed with -q flag.\nStdout was:\n{stdout}"
+        stdout.split_whitespace().any(|word| word == "parse_json"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("function name nonexistent_function not recognized"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("error code unknown_code not recognized"),
+        "{stdout}"
     );
 }

@@ -31,3 +31,53 @@ pub fn encode_value(input: &Value) -> Result<String, EncodingError> {
         encode_map(&map)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn encodes_objects_and_wraps_other_values_as_messages() {
+        let cases = [
+            (
+                crate::value!({
+                    http: { status: 200 },
+                    message: "request complete",
+                    ready: true,
+                    disabled: false,
+                }),
+                r#"http.status=200 message="request complete" ready"#,
+            ),
+            (crate::value!({}), ""),
+            (
+                Value::from("request complete"),
+                r#"message="request complete""#,
+            ),
+            (
+                crate::value!([1, "two words"]),
+                r#"message.0=1 message.1="two words""#,
+            ),
+            (Value::Null, "message=null"),
+        ];
+
+        for (input, expected) in cases {
+            assert_eq!(encode_value(&input).unwrap(), expected, "{input:?}");
+        }
+    }
+
+    #[test]
+    fn replaces_invalid_utf8_in_byte_fields() {
+        struct ByteField<'a>(&'a [u8]);
+
+        impl Serialize for ByteField<'_> {
+            fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+                serializer.serialize_bytes(self.0)
+            }
+        }
+
+        let key = KeyString::from("payload");
+        let bytes = ByteField(b"ok\xff");
+
+        assert_eq!(encode_map([(&key, &bytes)]).unwrap(), "payload=ok\u{fffd}");
+    }
+}
