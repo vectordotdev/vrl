@@ -76,13 +76,13 @@ fn benchmark_value_insert_sequence(c: &mut Criterion) {
             "missing_parent",
             Value::from(json!({"message": "hello"})),
             service_paths,
-            Value::from(json!({"message": "hello", "service": service.clone()})),
+            Value::from(json!({"message": "hello", "service": service})),
         ),
         (
             "existing_parent",
             Value::from(json!({"message": "hello", "service": {}})),
             service_paths,
-            Value::from(json!({"message": "hello", "service": service.clone()})),
+            Value::from(json!({"message": "hello", "service": service})),
         ),
         (
             "partially_existing_path",
