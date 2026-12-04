@@ -21,6 +21,10 @@ macro_rules! expr {
     }};
 }
 
+/// Conversion methods also available as inherent methods on [`Value`].
+///
+/// This trait is retained for qualified calls and generic bounds. Callers working
+/// with `Value` directly do not need to import it.
 #[allow(clippy::module_name_repetitions, clippy::missing_errors_doc)]
 pub trait VrlValueConvert: Sized {
     /// Convert a given [`Value`] into a [`Expression`] trait object.
@@ -43,12 +47,72 @@ pub trait VrlValueConvert: Sized {
 }
 
 impl VrlValueConvert for Value {
-    /// Convert a given [`Value`] into a [`Expression`] trait object.
     fn into_expression(self) -> Box<dyn Expression> {
-        Box::new(Expr::from(self))
+        Value::into_expression(self)
     }
 
     fn try_integer(self) -> Result<i64, ValueError> {
+        Value::try_integer(self)
+    }
+
+    fn try_float(self) -> Result<f64, ValueError> {
+        Value::try_float(self)
+    }
+
+    fn try_bytes(self) -> Result<Bytes, ValueError> {
+        Value::try_bytes(self)
+    }
+
+    fn try_boolean(self) -> Result<bool, ValueError> {
+        Value::try_boolean(self)
+    }
+
+    fn try_regex(self) -> Result<ValueRegex, ValueError> {
+        Value::try_regex(self)
+    }
+
+    fn try_null(self) -> Result<(), ValueError> {
+        Value::try_null(self)
+    }
+
+    fn try_array(self) -> Result<Vec<Value>, ValueError> {
+        Value::try_array(self)
+    }
+
+    fn try_object(self) -> Result<ObjectMap, ValueError> {
+        Value::try_object(self)
+    }
+
+    fn try_timestamp(self) -> Result<DateTime<Utc>, ValueError> {
+        Value::try_timestamp(self)
+    }
+
+    fn try_into_i64(&self) -> Result<i64, ValueError> {
+        Value::try_into_i64(self)
+    }
+
+    fn try_into_f64(&self) -> Result<f64, ValueError> {
+        Value::try_into_f64(self)
+    }
+
+    fn try_bytes_utf8_lossy(&self) -> Result<Cow<'_, str>, ValueError> {
+        Value::try_bytes_utf8_lossy(self)
+    }
+}
+
+// These methods depend on compiler types, while Value also supports value-only builds.
+impl Value {
+    /// Converts this value into a boxed [`Expression`].
+    pub fn into_expression(self) -> Box<dyn Expression> {
+        Box::new(Expr::from(self))
+    }
+
+    /// Consumes the value, returning its integer.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the value is not an integer.
+    pub fn try_integer(self) -> Result<i64, ValueError> {
         match self {
             Value::Integer(v) => Ok(v),
             _ => Err(ValueError::Expected {
@@ -58,7 +122,12 @@ impl VrlValueConvert for Value {
         }
     }
 
-    fn try_into_i64(self: &Value) -> Result<i64, ValueError> {
+    /// Returns an integer, casting floats using Rust's numeric cast semantics.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the value is neither an integer nor a float.
+    pub fn try_into_i64(&self) -> Result<i64, ValueError> {
         match self {
             Value::Integer(v) => Ok(*v),
             #[allow(clippy::cast_possible_truncation)]
@@ -67,7 +136,12 @@ impl VrlValueConvert for Value {
         }
     }
 
-    fn try_float(self) -> Result<f64, ValueError> {
+    /// Consumes the value, returning its float.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the value is not a float.
+    pub fn try_float(self) -> Result<f64, ValueError> {
         match self {
             Value::Float(v) => Ok(v.into_inner()),
             _ => Err(ValueError::Expected {
@@ -77,7 +151,12 @@ impl VrlValueConvert for Value {
         }
     }
 
-    fn try_into_f64(&self) -> Result<f64, ValueError> {
+    /// Returns a float, casting integers to floats.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the value is neither an integer nor a float.
+    pub fn try_into_f64(&self) -> Result<f64, ValueError> {
         match self {
             #[allow(clippy::cast_precision_loss)]
             Value::Integer(v) => Ok(*v as f64),
@@ -86,7 +165,12 @@ impl VrlValueConvert for Value {
         }
     }
 
-    fn try_bytes(self) -> Result<Bytes, ValueError> {
+    /// Consumes a byte buffer or UTF-8 string, returning its bytes.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the value is not a byte buffer or UTF-8 string.
+    pub fn try_bytes(self) -> Result<Bytes, ValueError> {
         match self {
             Value::Bytes(v) => Ok(v),
             Value::String(v) => Ok(v.into_bytes()),
@@ -97,14 +181,24 @@ impl VrlValueConvert for Value {
         }
     }
 
-    fn try_bytes_utf8_lossy(&self) -> Result<Cow<'_, str>, ValueError> {
+    /// Borrows UTF-8 text when possible, replacing invalid UTF-8 with replacement characters.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the value is not a byte buffer or UTF-8 string.
+    pub fn try_bytes_utf8_lossy(&self) -> Result<Cow<'_, str>, ValueError> {
         self.to_str_lossy().ok_or(ValueError::Expected {
             got: self.kind(),
             expected: Kind::bytes(),
         })
     }
 
-    fn try_boolean(self) -> Result<bool, ValueError> {
+    /// Consumes the value, returning its boolean.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the value is not a boolean.
+    pub fn try_boolean(self) -> Result<bool, ValueError> {
         match self {
             Value::Boolean(v) => Ok(v),
             _ => Err(ValueError::Expected {
@@ -114,7 +208,12 @@ impl VrlValueConvert for Value {
         }
     }
 
-    fn try_regex(self) -> Result<ValueRegex, ValueError> {
+    /// Consumes the value, returning its regular expression.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the value is not a regular expression.
+    pub fn try_regex(self) -> Result<ValueRegex, ValueError> {
         match self {
             Value::Regex(v) => Ok(v),
             _ => Err(ValueError::Expected {
@@ -124,7 +223,12 @@ impl VrlValueConvert for Value {
         }
     }
 
-    fn try_null(self) -> Result<(), ValueError> {
+    /// Consumes the value, returning unit if it is null.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the value is not null.
+    pub fn try_null(self) -> Result<(), ValueError> {
         match self {
             Value::Null => Ok(()),
             _ => Err(ValueError::Expected {
@@ -134,7 +238,12 @@ impl VrlValueConvert for Value {
         }
     }
 
-    fn try_array(self) -> Result<Vec<Value>, ValueError> {
+    /// Consumes the value, returning its array.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the value is not an array.
+    pub fn try_array(self) -> Result<Vec<Value>, ValueError> {
         match self {
             Value::Array(v) => Ok(v),
             _ => Err(ValueError::Expected {
@@ -144,7 +253,12 @@ impl VrlValueConvert for Value {
         }
     }
 
-    fn try_object(self) -> Result<ObjectMap, ValueError> {
+    /// Consumes the value, returning its object.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the value is not an object.
+    pub fn try_object(self) -> Result<ObjectMap, ValueError> {
         match self {
             Value::Object(v) => Ok(v),
             _ => Err(ValueError::Expected {
@@ -154,7 +268,12 @@ impl VrlValueConvert for Value {
         }
     }
 
-    fn try_timestamp(self) -> Result<DateTime<Utc>, ValueError> {
+    /// Consumes the value, returning its timestamp.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the value is not a timestamp.
+    pub fn try_timestamp(self) -> Result<DateTime<Utc>, ValueError> {
         match self {
             Value::Timestamp(v) => Ok(v),
             _ => Err(ValueError::Expected {
