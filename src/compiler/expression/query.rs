@@ -2,7 +2,6 @@ use crate::compiler::{
     Context, Expression,
     expression::{Container, Resolved, Variable},
     parser::ast::Ident,
-    state::ExternalEnv,
     state::{TypeInfo, TypeState},
     type_def::Details,
 };
@@ -79,25 +78,36 @@ impl Query {
         }
     }
 
-    // Only "external" paths are supported. Non external paths are ignored
-    // see: https://github.com/vectordotdev/vector/issues/11246
-    pub fn delete_type_def(&self, external: &mut ExternalEnv, compact: bool) {
+    /// Updates the compile-time [`TypeState`] to reflect the deletion of this
+    /// query's path.
+    ///
+    /// External paths update `state.external`. Internal (variable) targets
+    /// update the variable's [`Details`] in `state.local`; the stored constant
+    /// `value` is cleared, since it no longer matches the runtime value after
+    /// the deletion. Other targets are ignored, as they cannot be mutated.
+    pub fn delete_type_def(&self, state: &mut TypeState, compact: bool) {
         if let Some(target_path) = self.external_path() {
             match target_path.prefix {
                 PathPrefix::Event => {
-                    let mut type_def = external.target().type_def.clone();
+                    let mut type_def = state.external.target().type_def.clone();
                     type_def.remove(&target_path.path, compact);
-                    external.update_target(Details {
+                    state.external.update_target(Details {
                         type_def,
                         value: None,
                     });
                 }
                 PathPrefix::Metadata => {
-                    let mut kind = external.metadata_kind().clone();
+                    let mut kind = state.external.metadata_kind().clone();
                     kind.remove(&target_path.path, compact);
-                    external.update_metadata(kind);
+                    state.external.update_metadata(kind);
                 }
             }
+        } else if let Some(ident) = self.variable_ident()
+            && let Some(mut details) = state.local.remove_variable(ident)
+        {
+            details.type_def.remove(self.path(), compact);
+            details.value = None;
+            state.local.insert_variable(ident.clone(), details);
         }
     }
 }
@@ -232,6 +242,8 @@ mod tests {
         state::{LocalEnv, RuntimeState},
     };
     use crate::owned_value_path;
+    use crate::value;
+    use crate::value::Kind;
 
     #[test]
     fn variable_query_returns_null_when_runtime_variable_is_missing() {
@@ -267,5 +279,71 @@ mod tests {
         let object = type_def.as_object().unwrap();
 
         assert!(object.is_any());
+    }
+
+    fn local_state_with_constant_object(ident: &Ident) -> TypeState {
+        let mut state = TypeState::default();
+        state.local.insert_variable(
+            ident.clone(),
+            Details {
+                type_def: Kind::from(value!({ "a": "b" })).into(),
+                value: Some(value!({ "a": "b" })),
+            },
+        );
+        state
+    }
+
+    #[test]
+    fn delete_type_def_updates_local_variable_field() {
+        let ident = Ident::new("x");
+        let mut state = local_state_with_constant_object(&ident);
+        let variable = Variable::new((0, 0).into(), ident.clone(), &state.local).unwrap();
+        let query = Query::new(Target::Internal(variable), owned_value_path!("a"));
+
+        query.delete_type_def(&mut state, false);
+
+        let details = state.local.variable(&ident).unwrap();
+        assert!(
+            details.value.is_none(),
+            "stale constant value must be cleared"
+        );
+        assert!(
+            details
+                .type_def
+                .kind()
+                .as_object()
+                .unwrap()
+                .known()
+                .is_empty(),
+            "deleted field must be removed from the object's type definition"
+        );
+        // The deleted field must no longer resolve to its old constant value.
+        assert_eq!(query.resolve_constant(&state), None);
+    }
+
+    #[test]
+    fn delete_type_def_root_matches_runtime_semantics() {
+        let ident = Ident::new("x");
+        let mut state = local_state_with_constant_object(&ident);
+        let variable = Variable::new((0, 0).into(), ident.clone(), &state.local).unwrap();
+        let query = Query::new(Target::Internal(variable), OwnedValuePath::root());
+
+        query.delete_type_def(&mut state, false);
+
+        let details = state.local.variable(&ident).unwrap();
+        assert!(details.value.is_none());
+        // `Value::remove` on the root turns an object into an empty object; the
+        // compile-time kind must match.
+        assert!(details.type_def.kind().is_object());
+        assert!(
+            details
+                .type_def
+                .kind()
+                .as_object()
+                .unwrap()
+                .known()
+                .is_empty(),
+            "root deletion of an object must leave an empty object"
+        );
     }
 }
