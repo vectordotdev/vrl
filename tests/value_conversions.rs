@@ -108,24 +108,10 @@ fn values_convert_to_constant_expressions_without_a_trait_import() {
 }
 
 #[test]
-fn existing_qualified_calls_and_generic_bounds_remain_supported() {
-    fn bytes<T: vrl::compiler::value::VrlValueConvert>(value: T) -> Result<Bytes, ValueError> {
-        value.try_bytes()
-    }
-
+fn expression_macro_works_without_a_prelude_import() {
+    let expression = vrl::expr!({"answer": [42, null]});
     assert_eq!(
-        bytes(Value::from("hello")),
-        Ok(Bytes::from_static(b"hello"))
-    );
-    assert_eq!(
-        vrl::compiler::value::VrlValueConvert::try_into_i64(&Value::from_f64_or_zero(3.75)),
-        Ok(3)
-    );
-    assert_eq!(
-        vrl::compiler::value::VrlValueConvert::try_boolean(Value::Null),
-        Err(ValueError::Expected {
-            got: Kind::null(),
-            expected: Kind::boolean(),
-        })
+        expression.resolve_constant(&TypeState::default()),
+        Some(vrl::value!({"answer": [42, null]}))
     );
 }

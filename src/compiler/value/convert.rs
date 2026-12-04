@@ -17,87 +17,8 @@ use crate::compiler::{
 macro_rules! expr {
     ($($v:tt)*) => {{
         let value = $crate::value!($($v)*);
-        $crate::compiler::value::VrlValueConvert::into_expression(value)
+        $crate::value::Value::into_expression(value)
     }};
-}
-
-/// Conversion methods also available as inherent methods on [`Value`].
-///
-/// This trait is retained for qualified calls and generic bounds. Callers working
-/// with `Value` directly do not need to import it.
-#[allow(clippy::module_name_repetitions, clippy::missing_errors_doc)]
-pub trait VrlValueConvert: Sized {
-    /// Convert a given [`Value`] into a [`Expression`] trait object.
-    fn into_expression(self) -> Box<dyn Expression>;
-
-    fn try_integer(self) -> Result<i64, ValueError>;
-    fn try_float(self) -> Result<f64, ValueError>;
-    fn try_bytes(self) -> Result<Bytes, ValueError>;
-    fn try_boolean(self) -> Result<bool, ValueError>;
-    fn try_regex(self) -> Result<ValueRegex, ValueError>;
-    fn try_null(self) -> Result<(), ValueError>;
-    fn try_array(self) -> Result<Vec<Value>, ValueError>;
-    fn try_object(self) -> Result<ObjectMap, ValueError>;
-    fn try_timestamp(self) -> Result<DateTime<Utc>, ValueError>;
-
-    fn try_into_i64(&self) -> Result<i64, ValueError>;
-    fn try_into_f64(&self) -> Result<f64, ValueError>;
-
-    fn try_bytes_utf8_lossy(&self) -> Result<Cow<'_, str>, ValueError>;
-}
-
-impl VrlValueConvert for Value {
-    fn into_expression(self) -> Box<dyn Expression> {
-        Value::into_expression(self)
-    }
-
-    fn try_integer(self) -> Result<i64, ValueError> {
-        Value::try_integer(self)
-    }
-
-    fn try_float(self) -> Result<f64, ValueError> {
-        Value::try_float(self)
-    }
-
-    fn try_bytes(self) -> Result<Bytes, ValueError> {
-        Value::try_bytes(self)
-    }
-
-    fn try_boolean(self) -> Result<bool, ValueError> {
-        Value::try_boolean(self)
-    }
-
-    fn try_regex(self) -> Result<ValueRegex, ValueError> {
-        Value::try_regex(self)
-    }
-
-    fn try_null(self) -> Result<(), ValueError> {
-        Value::try_null(self)
-    }
-
-    fn try_array(self) -> Result<Vec<Value>, ValueError> {
-        Value::try_array(self)
-    }
-
-    fn try_object(self) -> Result<ObjectMap, ValueError> {
-        Value::try_object(self)
-    }
-
-    fn try_timestamp(self) -> Result<DateTime<Utc>, ValueError> {
-        Value::try_timestamp(self)
-    }
-
-    fn try_into_i64(&self) -> Result<i64, ValueError> {
-        Value::try_into_i64(self)
-    }
-
-    fn try_into_f64(&self) -> Result<f64, ValueError> {
-        Value::try_into_f64(self)
-    }
-
-    fn try_bytes_utf8_lossy(&self) -> Result<Cow<'_, str>, ValueError> {
-        Value::try_bytes_utf8_lossy(self)
-    }
 }
 
 // These methods depend on compiler types, while Value also supports value-only builds.
