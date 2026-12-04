@@ -1,0 +1,5 @@
+# result: {}
+
+x = {"a": "b"}
+del(x.a)
+x

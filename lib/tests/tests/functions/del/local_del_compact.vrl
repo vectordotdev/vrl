@@ -1,0 +1,5 @@
+# result: {"d": "e"}
+
+x = {"a": {"b": "c"}, "d": "e"}
+del(x.a.b, true)
+x

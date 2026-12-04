@@ -1,0 +1,5 @@
+# result: {"object": {}}
+
+x = {"a": {"b": "c"}}
+del(x.a.b, false)
+type_def(x.a)
