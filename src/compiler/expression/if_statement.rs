@@ -6,7 +6,6 @@ use crate::compiler::state::{TypeInfo, TypeState};
 use crate::compiler::{
     Context, Expression, ExpressionError,
     expression::{Block, Predicate, Resolved},
-    value::VrlValueConvert,
 };
 
 #[derive(Debug, Clone, PartialEq)]
