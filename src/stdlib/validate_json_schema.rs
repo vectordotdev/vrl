@@ -97,7 +97,7 @@ impl Function for ValidateJsonSchema {
         "validate_json_schema"
     }
 
-    fn usage(&self) -> &'static str {
+    fn description(&self) -> &'static str {
         "Check if `value` conforms to a JSON Schema definition. This function validates a JSON payload against a JSON Schema definition. It can be used to ensure that the data structure and types in `value` match the expectations defined in `schema_definition`."
     }
 
@@ -201,7 +201,7 @@ impl Function for ValidateJsonSchema {
 #[cfg(not(target_arch = "wasm32"))]
 mod non_wasm {
     use super::{
-        Context, Expression, FunctionExpression, Resolved, TypeDef, VrlValueConvert, state,
+        Context, Expression, FunctionExpression, Resolved, TypeDef, state,
     };
     use crate::prelude::ExpressionError;
     use crate::stdlib::json_utils::bom::StripBomFromUTF8;

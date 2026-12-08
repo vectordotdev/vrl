@@ -1,10 +1,6 @@
 use std::collections::BTreeMap;
 
-use crate::compiler::{
-    Context, ExpressionError,
-    state::RuntimeState,
-    value::{Kind, VrlValueConvert},
-};
+use crate::compiler::{Context, ExpressionError, state::RuntimeState, value::Kind};
 use crate::parser::ast::Ident;
 use crate::value::{
     KeyString, Value,
@@ -746,7 +742,7 @@ mod tests {
         state.insert_variable(val_ident.clone(), initial_array.clone());
         let mut ctx = Context::new(&mut target, &mut state, &tz);
 
-        let variables = vec![idx_ident.clone(), val_ident.clone()];
+        let variables = vec![idx_ident, val_ident.clone()];
         let runner = Runner::new(&variables, |ctx| {
             let current_v = ctx.state().variable(&ident("v")).unwrap();
             assert_ne!(

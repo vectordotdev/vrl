@@ -26,13 +26,12 @@ pub trait Function: Send + Sync + fmt::Debug {
     /// The identifier by which the function can be called.
     fn identifier(&self) -> &'static str;
 
-    /// A brief single-line description explaining what this function does.
-    fn summary(&self) -> &'static str {
-        "TODO"
-    }
-
-    /// A more elaborate multi-paragraph description on how to use the function.
-    fn usage(&self) -> &'static str;
+    /// A description of the function in Markdown.
+    ///
+    /// Start with a concise, self-contained paragraph explaining what the function
+    /// does. Additional paragraphs can provide more detail about behavior and usage.
+    /// The first paragraph can be used as a summary in documentation and tooling.
+    fn description(&self) -> &'static str;
 
     /// The category this function belongs to.
     ///
@@ -203,12 +202,17 @@ macro_rules! example {
 pub struct FunctionCompileContext {
     span: Span,
     config: CompileConfig,
+    target_queries: Vec<OwnedTargetPath>,
 }
 
 impl FunctionCompileContext {
     #[must_use]
     pub fn new(span: Span, config: CompileConfig) -> Self {
-        Self { span, config }
+        Self {
+            span,
+            config,
+            target_queries: Vec::new(),
+        }
     }
 
     /// Span information for the function call.
@@ -237,6 +241,21 @@ impl FunctionCompileContext {
     #[must_use]
     pub fn into_config(self) -> CompileConfig {
         self.config
+    }
+
+    /// Records a path of the target that the function reads, in addition to the queries passed to
+    /// it as arguments.
+    ///
+    /// Recorded paths are added to [`ProgramInfo::target_queries`](crate::compiler::ProgramInfo),
+    /// which targets can use to prepare only the fields a program reads. For example, `unnest`
+    /// records the root of its target, because it copies the rest of the target around each
+    /// element of the array.
+    pub fn record_target_query(&mut self, path: OwnedTargetPath) {
+        self.target_queries.push(path);
+    }
+
+    pub(crate) fn into_parts(self) -> (CompileConfig, Vec<OwnedTargetPath>) {
+        (self.config, self.target_queries)
     }
 }
 

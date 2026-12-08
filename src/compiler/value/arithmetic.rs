@@ -1,7 +1,7 @@
 #![deny(clippy::arithmetic_side_effects)]
 #![allow(clippy::cast_precision_loss, clippy::module_name_repetitions)]
 
-use crate::compiler::{ExpressionError, value::VrlValueConvert};
+use crate::compiler::ExpressionError;
 use crate::value::{ObjectMap, Value};
 use bytes::Bytes;
 use bytestring::ByteString;

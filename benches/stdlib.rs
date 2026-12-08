@@ -120,6 +120,7 @@ criterion_group!(
               parse_bytes,
               parse_common_log,
               parse_csv,
+              parse_ddtags,
               parse_duration,
               parse_etld,
               parse_glog,
@@ -1860,6 +1861,30 @@ bench_function! {
 }
 
 bench_function! {
+    parse_ddtags => vrl::stdlib::ParseDdtags;
+
+    multivalue {
+        args: func_args![value: "env:prod,host:server1,url:https://example.com:8080/path,host:server2,standalone"],
+        want: Ok(value!({
+            "env": ["prod"],
+            "host": ["server1", "server2"],
+            "standalone": [true],
+            "url": ["https://example.com:8080/path"],
+        }))
+    }
+
+    single_value {
+        args: func_args![value: "env:prod,host:server1,url:https://example.com:8080/path,host:server2,standalone", multivalue: false],
+        want: Ok(value!({
+            "env": "prod",
+            "host": "server1",
+            "standalone": true,
+            "url": "https://example.com:8080/path",
+        }))
+    }
+}
+
+bench_function! {
     parse_duration => vrl::stdlib::ParseDuration;
 
     literal {
@@ -1943,7 +1968,7 @@ bench_function! {
     parse_influxdb => vrl::stdlib::ParseInfluxDB;
 
     simple {
-        args: func_args![ value: format!("cpu,host=A,region=us-west usage_system=64i,usage_user=10u,temperature=50.5,on=true,sleep=false 1590488773254420000") ],
+        args: func_args![ value: "cpu,host=A,region=us-west usage_system=64i,usage_user=10u,temperature=50.5,on=true,sleep=false 1590488773254420000".to_string() ],
         want: Ok(Value::from(vec![
             Value::from(btreemap! {
                 "name" => "cpu_usage_system",

@@ -207,6 +207,31 @@ impl ObjectMap {
         self.entries.retain_mut(|(k, v)| f(k, v));
     }
 
+    /// Removes and yields, in key order, the entries for which `pred` returns
+    /// `true`.
+    ///
+    /// Entries the iterator does not reach stay in the map, so dropping it early
+    /// keeps them, as with [`BTreeMap::extract_if`].
+    #[inline]
+    pub fn extract_if<F>(&mut self, pred: F) -> ObjectMapExtractIf<'_, F>
+    where
+        F: FnMut(&KeyString, &mut Value) -> bool,
+    {
+        let old_len = self.entries.len();
+        // SAFETY: `Drop` restores `entries` to `old_len - del` valid elements.
+        // Setting len to 0 prevents double-drops if the iterator is forgotten.
+        unsafe {
+            self.entries.set_len(0);
+        }
+        ObjectMapExtractIf {
+            entries: &mut self.entries,
+            idx: 0,
+            del: 0,
+            old_len,
+            pred,
+        }
+    }
+
     /// Insert a new empty child `ObjectMap` at the given key and return a
     /// mutable reference to it.
     ///
@@ -400,6 +425,70 @@ impl Iterator for ObjectMapIntoIter {
     #[inline]
     fn size_hint(&self) -> (usize, Option<usize>) {
         self.0.size_hint()
+    }
+}
+
+pub struct ObjectMapExtractIf<'a, F> {
+    entries: &'a mut Vec<Entry>,
+    idx: usize,
+    del: usize,
+    old_len: usize,
+    pred: F,
+}
+
+impl<F> Iterator for ObjectMapExtractIf<'_, F>
+where
+    F: FnMut(&KeyString, &mut Value) -> bool,
+{
+    type Item = (KeyString, Value);
+
+    fn next(&mut self) -> Option<Self::Item> {
+        while self.idx < self.old_len {
+            let i = self.idx;
+            // SAFETY: `i < old_len` and `i >= idx`, so slot `i` is initialized.
+            let entry = unsafe { &mut *self.entries.as_mut_ptr().add(i) };
+            let drained = (self.pred)(&entry.0, &mut entry.1);
+            // Advance `idx` after `pred` returns so that if `pred` panics,
+            // `Drop` treats slot `i` as unvisited and preserves it.
+            self.idx += 1;
+            if drained {
+                self.del += 1;
+                // SAFETY: slot `i` is initialized and is now part of the hole.
+                return Some(unsafe { std::ptr::read(self.entries.as_ptr().add(i)) });
+            } else if self.del > 0 {
+                // SAFETY: `i - del` is in the hole (uninitialized), `i` is
+                // initialized, and `del > 0` so the slots do not overlap.
+                unsafe {
+                    let ptr = self.entries.as_mut_ptr();
+                    std::ptr::copy_nonoverlapping(ptr.add(i), ptr.add(i - self.del), 1);
+                }
+            }
+        }
+        None
+    }
+
+    #[inline]
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        (0, Some(self.old_len - self.idx))
+    }
+}
+
+impl<F> Drop for ObjectMapExtractIf<'_, F> {
+    fn drop(&mut self) {
+        // SAFETY: `0..(idx - del)` are kept initialized elements,
+        // `(idx - del)..idx` is the hole of size `del`, and `idx..old_len`
+        // are unvisited initialized elements.
+        unsafe {
+            let ptr = self.entries.as_mut_ptr();
+            if self.del > 0 && self.idx < self.old_len {
+                std::ptr::copy(
+                    ptr.add(self.idx),
+                    ptr.add(self.idx - self.del),
+                    self.old_len - self.idx,
+                );
+            }
+            self.entries.set_len(self.old_len - self.del);
+        }
     }
 }
 
@@ -763,5 +852,59 @@ mod tests {
         let map: ObjectMap = serde_json::from_str(r#"{"b": 1, "a": 2, "b": 3}"#).unwrap();
         assert_eq!(keys(&map), ["a", "b"]);
         assert_eq!(map["b"], Value::from(3));
+    }
+
+    fn extract_sample() -> ObjectMap {
+        ObjectMap::from([
+            ("a".into(), Value::from(1)),
+            ("b.c".into(), Value::from(2)),
+            ("d".into(), Value::from(3)),
+            ("e.f".into(), Value::from(4)),
+        ])
+    }
+
+    #[test]
+    fn extract_if_removes_matching_entries_in_key_order() {
+        let mut map = extract_sample();
+
+        let extracted: Vec<_> = map.extract_if(|key, _| key.contains('.')).collect();
+
+        assert_eq!(
+            extracted,
+            vec![
+                ("b.c".into(), Value::from(2)),
+                ("e.f".into(), Value::from(4))
+            ]
+        );
+        assert_eq!(
+            map,
+            ObjectMap::from([("a".into(), Value::from(1)), ("d".into(), Value::from(3))])
+        );
+    }
+
+    #[test]
+    fn extract_if_keeps_unvisited_entries_when_dropped_early() {
+        let mut map = extract_sample();
+
+        let first = map.extract_if(|key, _| key.contains('.')).next();
+
+        assert_eq!(first, Some(("b.c".into(), Value::from(2))));
+        assert_eq!(map.len(), 3);
+        assert!(map.contains_key("e.f"));
+    }
+
+    #[test]
+    fn extract_if_predicate_can_mutate_kept_values() {
+        let mut map = extract_sample();
+
+        let extracted: Vec<_> = map
+            .extract_if(|_, value| {
+                *value = Value::from(value.as_integer().unwrap() * 10);
+                false
+            })
+            .collect();
+
+        assert_eq!(extracted, vec![]);
+        assert_eq!(map.get("d"), Some(&Value::from(30)));
     }
 }

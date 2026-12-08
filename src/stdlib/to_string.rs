@@ -1,14 +1,14 @@
 use crate::compiler::prelude::*;
 
 fn to_string(value: Value) -> Resolved {
+    use crate::value::value::FormattedTimestamp;
     use Value::{Boolean, Bytes, Float, Integer, Null, String as ValueString, Timestamp};
-    use chrono::SecondsFormat;
     let value = match value {
         v @ (Bytes(_) | ValueString(_)) => v,
         Integer(v) => v.to_string().into(),
         Float(v) => v.to_string().into(),
         Boolean(v) => v.to_string().into(),
-        Timestamp(v) => v.to_rfc3339_opts(SecondsFormat::AutoSi, true).into(),
+        Timestamp(v) => FormattedTimestamp::new(&v).as_str().into(),
         Null => "".into(),
         v => return Err(format!("unable to coerce {} into string", v.kind()).into()),
     };
@@ -23,7 +23,7 @@ impl Function for ToString {
         "to_string"
     }
 
-    fn usage(&self) -> &'static str {
+    fn description(&self) -> &'static str {
         "Coerces the `value` into a string."
     }
 
