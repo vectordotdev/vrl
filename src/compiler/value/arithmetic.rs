@@ -11,55 +11,6 @@ use ordered_float::NotNan;
 
 use super::{Kind, ValueError};
 
-#[allow(clippy::missing_errors_doc)]
-pub trait VrlValueArithmetic: Sized {
-    /// Similar to [`std::ops::Mul`], but fallible (e.g. `TryMul`).
-    fn try_mul(self, rhs: Self) -> Result<Self, ValueError>;
-
-    /// Similar to [`std::ops::Div`], but fallible (e.g. `TryDiv`).
-    fn try_div(self, rhs: Self) -> Result<Self, ValueError>;
-
-    /// Similar to [`std::ops::Add`], but fallible (e.g. `TryAdd`).
-    fn try_add(self, rhs: Self) -> Result<Self, ValueError>;
-
-    /// Similar to [`std::ops::Sub`], but fallible (e.g. `TrySub`).
-    fn try_sub(self, rhs: Self) -> Result<Self, ValueError>;
-
-    /// Try to "OR" (`||`) two values types.
-    ///
-    /// If the lhs value is `null` or `false`, the rhs is evaluated and
-    /// returned. The rhs is a closure that can return an error, and thus this
-    /// method can return an error as well.
-    fn try_or(self, rhs: impl FnMut() -> Result<Self, ExpressionError>)
-    -> Result<Self, ValueError>;
-
-    /// Try to "AND" (`&&`) two values types.
-    ///
-    /// A lhs or rhs value of `Null` returns `false`.
-    fn try_and(self, rhs: Self) -> Result<Self, ValueError>;
-
-    /// Similar to [`std::ops::Rem`], but fallible (e.g. `TryRem`).
-    fn try_rem(self, rhs: Self) -> Result<Self, ValueError>;
-
-    /// Similar to [`std::cmp::Ord`], but fallible (e.g. `TryOrd`).
-    fn try_gt(self, rhs: Self) -> Result<Self, ValueError>;
-
-    /// Similar to [`std::cmp::Ord`], but fallible (e.g. `TryOrd`).
-    fn try_ge(self, rhs: Self) -> Result<Self, ValueError>;
-
-    /// Similar to [`std::cmp::Ord`], but fallible (e.g. `TryOrd`).
-    fn try_lt(self, rhs: Self) -> Result<Self, ValueError>;
-
-    /// Similar to [`std::cmp::Ord`], but fallible (e.g. `TryOrd`).
-    fn try_le(self, rhs: Self) -> Result<Self, ValueError>;
-
-    fn try_merge(self, rhs: Self) -> Result<Self, ValueError>;
-
-    /// Similar to [`std::cmp::Eq`], but does a lossless comparison for integers
-    /// and floats.
-    fn eq_lossy(&self, rhs: &Self) -> bool;
-}
-
 fn repeat_string(s: &ByteString, n: usize) -> Value {
     let bytes = Bytes::from(s.as_bytes().repeat(n));
     // SAFETY: repeating a UTF-8 string is UTF-8.
@@ -107,9 +58,13 @@ fn try_compare(
     Ok(ordering)
 }
 
-impl VrlValueArithmetic for Value {
-    /// Similar to [`std::ops::Mul`], but fallible (e.g. `TryMul`).
-    fn try_mul(self, rhs: Self) -> Result<Self, ValueError> {
+impl Value {
+    /// Multiplies numbers or repeats a byte buffer or string by an integer.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for unsupported operand types or a NaN result.
+    pub fn try_mul(self, rhs: Self) -> Result<Self, ValueError> {
         // When multiplying a string by an integer, if the number is negative we set it to zero to
         // return an empty string.
         #[allow(clippy::cast_sign_loss, clippy::cast_possible_truncation)]
@@ -140,8 +95,12 @@ impl VrlValueArithmetic for Value {
         Ok(value)
     }
 
-    /// Similar to [`std::ops::Div`], but fallible (e.g. `TryDiv`).
-    fn try_div(self, rhs: Self) -> Result<Self, ValueError> {
+    /// Divides two numbers, returning a float.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for unsupported operand types, division by zero, or a NaN result.
+    pub fn try_div(self, rhs: Self) -> Result<Self, ValueError> {
         match (self, rhs) {
             (_, Value::Integer(0)) => Err(ValueError::DivideByZero),
             (_, Value::Float(rhs)) if rhs.into_inner() == 0.0 => Err(ValueError::DivideByZero),
@@ -155,8 +114,12 @@ impl VrlValueArithmetic for Value {
         }
     }
 
-    /// Similar to [`std::ops::Add`], but fallible (e.g. `TryAdd`).
-    fn try_add(self, rhs: Self) -> Result<Self, ValueError> {
+    /// Adds numbers or concatenates byte buffers and strings.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for unsupported operand types or a NaN result.
+    pub fn try_add(self, rhs: Self) -> Result<Self, ValueError> {
         let value = match (self, rhs) {
             (Value::Integer(lhs), Value::Integer(rhs)) => i64::wrapping_add(lhs, rhs).into(),
             (Value::Integer(lhs), Value::Float(rhs)) => {
@@ -186,8 +149,12 @@ impl VrlValueArithmetic for Value {
         Ok(value)
     }
 
-    /// Similar to [`std::ops::Sub`], but fallible (e.g. `TrySub`).
-    fn try_sub(self, rhs: Self) -> Result<Self, ValueError> {
+    /// Subtracts the right operand from the left operand.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for unsupported operand types or a NaN result.
+    pub fn try_sub(self, rhs: Self) -> Result<Self, ValueError> {
         let value = match (self, rhs) {
             (Value::Integer(lhs), Value::Integer(rhs)) => i64::wrapping_sub(lhs, rhs).into(),
             (Value::Integer(lhs), Value::Float(rhs)) => {
@@ -205,12 +172,12 @@ impl VrlValueArithmetic for Value {
         Ok(value)
     }
 
-    /// Try to "OR" (`||`) two values types.
+    /// Evaluates the VRL `||` operator.
     ///
     /// If the lhs value is `null` or `false`, the rhs is evaluated and
     /// returned. The rhs is a closure that can return an error, and thus this
     /// method can return an error as well.
-    fn try_or(
+    pub(crate) fn try_or(
         self,
         mut rhs: impl FnMut() -> Result<Self, ExpressionError>,
     ) -> Result<Self, ValueError> {
@@ -222,10 +189,10 @@ impl VrlValueArithmetic for Value {
         }
     }
 
-    /// Try to "AND" (`&&`) two values types.
+    /// Combines resolved operands for the VRL `&&` operator.
     ///
     /// A lhs or rhs value of `Null` returns `false`.
-    fn try_and(self, rhs: Self) -> Result<Self, ValueError> {
+    pub(crate) fn try_and(self, rhs: Self) -> Result<Self, ValueError> {
         let value = match (self, rhs) {
             (Value::Null, _) | (Value::Boolean(_), Value::Null) => false.into(),
             (Value::Boolean(lhs), Value::Boolean(rhs)) => (lhs && rhs).into(),
@@ -235,8 +202,12 @@ impl VrlValueArithmetic for Value {
         Ok(value)
     }
 
-    /// Similar to [`std::ops::Rem`], but fallible (e.g. `TryRem`).
-    fn try_rem(self, rhs: Self) -> Result<Self, ValueError> {
+    /// Computes the remainder of dividing the left number by the right number.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for unsupported operand types, a zero divisor, or a NaN result.
+    pub fn try_rem(self, rhs: Self) -> Result<Self, ValueError> {
         let value = match (self, rhs) {
             (_, Value::Integer(0)) => return Err(ValueError::DivideByZero),
             (_, Value::Float(rhs)) if rhs.into_inner() == 0.0 => {
@@ -258,27 +229,23 @@ impl VrlValueArithmetic for Value {
         Ok(value)
     }
 
-    /// Similar to [`std::cmp::Ord`], but fallible (e.g. `TryOrd`).
-    fn try_gt(self, rhs: Self) -> Result<Self, ValueError> {
-        Ok(try_compare(&self, &rhs, ValueError::Gt)?.is_gt().into())
+    pub(crate) fn try_gt(&self, rhs: &Self) -> Result<Self, ValueError> {
+        Ok(try_compare(self, rhs, ValueError::Gt)?.is_gt().into())
     }
 
-    /// Similar to [`std::cmp::Ord`], but fallible (e.g. `TryOrd`).
-    fn try_ge(self, rhs: Self) -> Result<Self, ValueError> {
-        Ok(try_compare(&self, &rhs, ValueError::Ge)?.is_ge().into())
+    pub(crate) fn try_ge(&self, rhs: &Self) -> Result<Self, ValueError> {
+        Ok(try_compare(self, rhs, ValueError::Ge)?.is_ge().into())
     }
 
-    /// Similar to [`std::cmp::Ord`], but fallible (e.g. `TryOrd`).
-    fn try_lt(self, rhs: Self) -> Result<Self, ValueError> {
-        Ok(try_compare(&self, &rhs, ValueError::Lt)?.is_lt().into())
+    pub(crate) fn try_lt(&self, rhs: &Self) -> Result<Self, ValueError> {
+        Ok(try_compare(self, rhs, ValueError::Lt)?.is_lt().into())
     }
 
-    /// Similar to [`std::cmp::Ord`], but fallible (e.g. `TryOrd`).
-    fn try_le(self, rhs: Self) -> Result<Self, ValueError> {
-        Ok(try_compare(&self, &rhs, ValueError::Le)?.is_le().into())
+    pub(crate) fn try_le(&self, rhs: &Self) -> Result<Self, ValueError> {
+        Ok(try_compare(self, rhs, ValueError::Le)?.is_le().into())
     }
 
-    fn try_merge(self, rhs: Self) -> Result<Self, ValueError> {
+    pub(crate) fn try_merge(self, rhs: Self) -> Result<Self, ValueError> {
         match (self, rhs) {
             (Value::Object(lhs), Value::Object(rhs)) => {
                 Ok(lhs.into_iter().chain(rhs).collect::<ObjectMap>().into())
@@ -287,9 +254,8 @@ impl VrlValueArithmetic for Value {
         }
     }
 
-    /// Similar to [`std::cmp::Eq`], but does a lossless comparison for integers
-    /// and floats.
-    fn eq_lossy(&self, rhs: &Self) -> bool {
+    /// Compares numeric operands after converting them to `f64`, which can lose precision.
+    pub(crate) fn eq_lossy(&self, rhs: &Self) -> bool {
         use Value::{Float, Integer};
 
         match self {
