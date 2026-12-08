@@ -1,13 +1,15 @@
 #![deny(clippy::arithmetic_side_effects)]
 #![allow(clippy::cast_precision_loss, clippy::module_name_repetitions)]
 
+use std::cmp::Ordering;
+
 use crate::compiler::ExpressionError;
 use crate::value::{ObjectMap, Value};
 use bytes::Bytes;
 use bytestring::ByteString;
 use ordered_float::NotNan;
 
-use super::ValueError;
+use super::{Kind, ValueError};
 
 #[allow(clippy::missing_errors_doc)]
 pub trait VrlValueArithmetic: Sized {
@@ -68,6 +70,41 @@ fn float_result(value: f64) -> Result<Value, ValueError> {
     NotNan::new(value)
         .map(Value::Float)
         .map_err(|_| ValueError::NanFloat)
+}
+
+fn try_compare(
+    lhs: &Value,
+    rhs: &Value,
+    comparison_error: fn(Kind, Kind) -> ValueError,
+) -> Result<Ordering, ValueError> {
+    let ordering = match (lhs, rhs) {
+        (Value::Integer(lhs), Value::Integer(rhs)) => lhs.cmp(rhs),
+        (Value::Integer(lhs), Value::Float(rhs)) => NotNan::new(*lhs as f64)
+            .expect("casting an integer cannot produce NaN")
+            .cmp(rhs),
+        (Value::Float(lhs), Value::Integer(rhs)) => {
+            lhs.cmp(&NotNan::new(*rhs as f64).expect("casting an integer cannot produce NaN"))
+        }
+        (Value::Float(lhs), Value::Float(rhs)) => lhs.cmp(rhs),
+        (Value::Timestamp(lhs), rhs) => {
+            let rhs = rhs.as_timestamp().ok_or_else(|| ValueError::Expected {
+                got: rhs.kind(),
+                expected: Kind::timestamp(),
+            })?;
+            lhs.cmp(rhs)
+        }
+        (lhs, rhs) => {
+            let Some(lhs_bytes) = lhs.as_bytes() else {
+                return Err(comparison_error(lhs.kind(), rhs.kind()));
+            };
+            let rhs_bytes = rhs.as_bytes().ok_or_else(|| ValueError::Expected {
+                got: rhs.kind(),
+                expected: Kind::bytes(),
+            })?;
+            lhs_bytes.cmp(rhs_bytes)
+        }
+    };
+    Ok(ordering)
 }
 
 impl VrlValueArithmetic for Value {
@@ -223,70 +260,22 @@ impl VrlValueArithmetic for Value {
 
     /// Similar to [`std::cmp::Ord`], but fallible (e.g. `TryOrd`).
     fn try_gt(self, rhs: Self) -> Result<Self, ValueError> {
-        let value = match (self, rhs) {
-            (Value::Integer(lhs), Value::Integer(rhs)) => (lhs > rhs).into(),
-            (Value::Integer(lhs), Value::Float(rhs)) => (lhs as f64 > rhs.into_inner()).into(),
-            (Value::Float(lhs), Value::Integer(rhs)) => (lhs.into_inner() > rhs as f64).into(),
-            (Value::Float(lhs), Value::Float(rhs)) => (lhs > rhs).into(),
-            (lhs @ (Value::Bytes(_) | Value::String(_)), rhs) => {
-                (lhs.try_bytes()? > rhs.try_bytes()?).into()
-            }
-            (Value::Timestamp(lhs), rhs) => (lhs > rhs.try_timestamp()?).into(),
-            (lhs, rhs) => return Err(ValueError::Rem(lhs.kind(), rhs.kind())),
-        };
-
-        Ok(value)
+        Ok(try_compare(&self, &rhs, ValueError::Gt)?.is_gt().into())
     }
 
     /// Similar to [`std::cmp::Ord`], but fallible (e.g. `TryOrd`).
     fn try_ge(self, rhs: Self) -> Result<Self, ValueError> {
-        let value = match (self, rhs) {
-            (Value::Integer(lhs), Value::Integer(rhs)) => (lhs >= rhs).into(),
-            (Value::Integer(lhs), Value::Float(rhs)) => (lhs as f64 >= rhs.into_inner()).into(),
-            (Value::Float(lhs), Value::Integer(rhs)) => (lhs.into_inner() >= rhs as f64).into(),
-            (Value::Float(lhs), Value::Float(rhs)) => (lhs >= rhs).into(),
-            (lhs @ (Value::Bytes(_) | Value::String(_)), rhs) => {
-                (lhs.try_bytes()? >= rhs.try_bytes()?).into()
-            }
-            (Value::Timestamp(lhs), rhs) => (lhs >= rhs.try_timestamp()?).into(),
-            (lhs, rhs) => return Err(ValueError::Ge(lhs.kind(), rhs.kind())),
-        };
-
-        Ok(value)
+        Ok(try_compare(&self, &rhs, ValueError::Ge)?.is_ge().into())
     }
 
     /// Similar to [`std::cmp::Ord`], but fallible (e.g. `TryOrd`).
     fn try_lt(self, rhs: Self) -> Result<Self, ValueError> {
-        let value = match (self, rhs) {
-            (Value::Integer(lhs), Value::Integer(rhs)) => (lhs < rhs).into(),
-            (Value::Integer(lhs), Value::Float(rhs)) => ((lhs as f64) < rhs.into_inner()).into(),
-            (Value::Float(lhs), Value::Integer(rhs)) => (lhs.into_inner() < rhs as f64).into(),
-            (Value::Float(lhs), Value::Float(rhs)) => (lhs < rhs).into(),
-            (lhs @ (Value::Bytes(_) | Value::String(_)), rhs) => {
-                (lhs.try_bytes()? < rhs.try_bytes()?).into()
-            }
-            (Value::Timestamp(lhs), rhs) => (lhs < rhs.try_timestamp()?).into(),
-            (lhs, rhs) => return Err(ValueError::Ge(lhs.kind(), rhs.kind())),
-        };
-
-        Ok(value)
+        Ok(try_compare(&self, &rhs, ValueError::Lt)?.is_lt().into())
     }
 
     /// Similar to [`std::cmp::Ord`], but fallible (e.g. `TryOrd`).
     fn try_le(self, rhs: Self) -> Result<Self, ValueError> {
-        let value = match (self, rhs) {
-            (Value::Integer(lhs), Value::Integer(rhs)) => (lhs <= rhs).into(),
-            (Value::Integer(lhs), Value::Float(rhs)) => (lhs as f64 <= rhs.into_inner()).into(),
-            (Value::Float(lhs), Value::Integer(rhs)) => (lhs.into_inner() <= rhs as f64).into(),
-            (Value::Float(lhs), Value::Float(rhs)) => (lhs <= rhs).into(),
-            (lhs @ (Value::Bytes(_) | Value::String(_)), rhs) => {
-                (lhs.try_bytes()? <= rhs.try_bytes()?).into()
-            }
-            (Value::Timestamp(lhs), rhs) => (lhs <= rhs.try_timestamp()?).into(),
-            (lhs, rhs) => return Err(ValueError::Ge(lhs.kind(), rhs.kind())),
-        };
-
-        Ok(value)
+        Ok(try_compare(&self, &rhs, ValueError::Le)?.is_le().into())
     }
 
     fn try_merge(self, rhs: Self) -> Result<Self, ValueError> {

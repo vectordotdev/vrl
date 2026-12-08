@@ -1,0 +1,7 @@
+# result: ["can't compare boolean > integer", "can't compare boolean >= integer", "can't compare boolean < integer", "can't compare boolean <= integer"]
+
+_, gt_error = false > 1
+_, ge_error = false >= 1
+_, lt_error = false < 1
+_, le_error = false <= 1
+[gt_error, ge_error, lt_error, le_error]
