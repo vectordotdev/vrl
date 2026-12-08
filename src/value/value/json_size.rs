@@ -40,6 +40,8 @@ impl Value {
             Self::String(v) => QUOTES_SIZE + v.len(),
             Self::Regex(v) => QUOTES_SIZE + v.as_str().len(),
             Self::Integer(v) => integer_size(*v),
+            // JSON has no infinity: serde_json encodes it as `null`.
+            Self::Float(v) if v.is_infinite() => NULL_SIZE,
             Self::Float(v) => zmij::Buffer::new().format_finite(v.into_inner()).len(),
             Self::Boolean(true) => TRUE_SIZE,
             Self::Boolean(false) => FALSE_SIZE,
@@ -376,6 +378,8 @@ mod tests {
             Value::Integer(-1234),
             Value::Float(NotNan::new(1.5).unwrap()),
             Value::Float(NotNan::new(-0.000_1).unwrap()),
+            Value::Float(NotNan::new(f64::INFINITY).unwrap()),
+            Value::Float(NotNan::new(f64::NEG_INFINITY).unwrap()),
             Value::Boolean(true),
             Value::Boolean(false),
             Value::Null,
