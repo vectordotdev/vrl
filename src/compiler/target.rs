@@ -70,6 +70,17 @@ pub trait Target: std::fmt::Debug + SecretTarget {
         path: &OwnedTargetPath,
         compact: bool,
     ) -> Result<Option<Value>, String>;
+
+    /// Returns `true` if mutating the `&mut Value` returned by
+    /// [`Target::target_get_mut`] is semantically equivalent to calling
+    /// [`Target::target_get`] followed by [`Target::target_insert`].
+    ///
+    /// Defaults to `false` so custom [`Target`] implementations that validate,
+    /// intercept, or track writes in `target_insert` (or do not implement
+    /// `target_get_mut`) remain unaffected unless they opt in.
+    fn supports_in_place_mutation(&self) -> bool {
+        false
+    }
 }
 
 /// The Secret trait defines methods for managing secret data associated with a [`Target`] struct.
@@ -143,6 +154,10 @@ impl Target for TargetValueRef<'_> {
         };
         Ok(prev_value)
     }
+
+    fn supports_in_place_mutation(&self) -> bool {
+        true
+    }
 }
 
 impl SecretTarget for TargetValueRef<'_> {
@@ -204,6 +219,10 @@ impl Target for TargetValue {
             PathPrefix::Metadata => self.metadata.remove(&target_path.path, compact),
         };
         Ok(prev_value)
+    }
+
+    fn supports_in_place_mutation(&self) -> bool {
+        true
     }
 }
 
@@ -279,6 +298,10 @@ mod value_target_impl {
                 PathPrefix::Event => Ok(self.remove(&target_path.path, compact)),
                 PathPrefix::Metadata => panic!("Value has no metadata. Use `TargetValue` instead."),
             }
+        }
+
+        fn supports_in_place_mutation(&self) -> bool {
+            true
         }
     }
 

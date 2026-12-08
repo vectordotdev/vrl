@@ -409,6 +409,42 @@ fn bench_pipeline(c: &mut Criterion) {
     g.finish();
 }
 
+fn bench_merge_assign(c: &mut Criterion) {
+    let mut g = c.benchmark_group("merge_assign");
+    let tz = TimeZone::default();
+    let mut runtime = Runtime::default();
+
+    let merge_unused = compile_vrl(r#". |= { "new_a": 1, "new_b": "two", "new_c": true }; null"#);
+    let merge_used = compile_vrl(r#". |= { "new_a": 1, "new_b": "two", "new_c": true }"#);
+    let merge_parse_kv_unused = compile_vrl(r". |= parse_key_value!(string!(.message)); null");
+
+    for &n in &[8usize, 32, 256, 1024] {
+        let event = flat(n, KeyStyle::Short);
+        let mut event_with_msg = flat(n, KeyStyle::Short);
+        event_with_msg.insert("message".into(), Value::from("k1=v1 k2=v2 k3=v3"));
+
+        for (name, program, base) in [
+            ("unused_literal", &merge_unused, &event),
+            ("used_literal", &merge_used, &event),
+            ("unused_parse_kv", &merge_parse_kv_unused, &event_with_msg),
+        ] {
+            let base = Value::Object(base.clone());
+            g.bench_with_input(BenchmarkId::new(name, n), &n, |b, _| {
+                b.iter_batched(
+                    || target(base.clone()),
+                    |mut t| {
+                        runtime.clear();
+                        let res = runtime.resolve(&mut t, program, &tz).unwrap();
+                        black_box((res, t));
+                    },
+                    BatchSize::SmallInput,
+                );
+            });
+        }
+    }
+    g.finish();
+}
+
 criterion_group!(
     name = benches;
     config = Criterion::default()
@@ -416,6 +452,6 @@ criterion_group!(
         .measurement_time(std::time::Duration::from_millis(1200))
         .sample_size(20)
         .noise_threshold(0.03);
-    targets = bench_map_ops, bench_vrl, bench_pipeline
+    targets = bench_map_ops, bench_vrl, bench_pipeline, bench_merge_assign
 );
 criterion_main!(benches);

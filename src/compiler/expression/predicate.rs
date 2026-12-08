@@ -53,6 +53,10 @@ impl Predicate {
             inner: Block::new_inline(inner),
         }
     }
+
+    pub(crate) fn exprs(&self) -> &[Expr] {
+        self.inner.exprs()
+    }
 }
 
 impl Expression for Predicate {
