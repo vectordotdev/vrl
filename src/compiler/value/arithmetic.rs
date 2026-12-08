@@ -229,20 +229,20 @@ impl Value {
         Ok(value)
     }
 
-    pub(crate) fn try_gt(self, rhs: Self) -> Result<Self, ValueError> {
-        Ok(try_compare(&self, &rhs, ValueError::Gt)?.is_gt().into())
+    pub(crate) fn try_gt(&self, rhs: &Self) -> Result<Self, ValueError> {
+        Ok(try_compare(self, rhs, ValueError::Gt)?.is_gt().into())
     }
 
-    pub(crate) fn try_ge(self, rhs: Self) -> Result<Self, ValueError> {
-        Ok(try_compare(&self, &rhs, ValueError::Ge)?.is_ge().into())
+    pub(crate) fn try_ge(&self, rhs: &Self) -> Result<Self, ValueError> {
+        Ok(try_compare(self, rhs, ValueError::Ge)?.is_ge().into())
     }
 
-    pub(crate) fn try_lt(self, rhs: Self) -> Result<Self, ValueError> {
-        Ok(try_compare(&self, &rhs, ValueError::Lt)?.is_lt().into())
+    pub(crate) fn try_lt(&self, rhs: &Self) -> Result<Self, ValueError> {
+        Ok(try_compare(self, rhs, ValueError::Lt)?.is_lt().into())
     }
 
-    pub(crate) fn try_le(self, rhs: Self) -> Result<Self, ValueError> {
-        Ok(try_compare(&self, &rhs, ValueError::Le)?.is_le().into())
+    pub(crate) fn try_le(&self, rhs: &Self) -> Result<Self, ValueError> {
+        Ok(try_compare(self, rhs, ValueError::Le)?.is_le().into())
     }
 
     pub(crate) fn try_merge(self, rhs: Self) -> Result<Self, ValueError> {
