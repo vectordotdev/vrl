@@ -1,4 +1,4 @@
-use super::ObjectMap;
+use super::object_map::UnsortedBuilder;
 use std::{borrow::Cow, fmt};
 
 use crate::value::value::{
@@ -196,12 +196,12 @@ impl<'de> Deserialize<'de> for Value {
             where
                 V: MapAccess<'de>,
             {
-                let mut map = ObjectMap::new();
+                let mut builder = UnsortedBuilder::with_capacity(visitor.size_hint().unwrap_or(0));
                 while let Some((key, value)) = visitor.next_entry()? {
-                    map.insert(key, value);
+                    builder.push(key, value);
                 }
 
-                Ok(Value::Object(map))
+                Ok(Value::Object(builder.finish()))
             }
         }
 
