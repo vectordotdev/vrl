@@ -13,9 +13,14 @@ use super::{KeyString, Value};
 
 type Entry = (KeyString, Value);
 
-/// Maps at or below this size use a linear scan for lookups, larger maps use
-/// binary search.
-const LINEAR_SCAN_MAX: usize = 16;
+/// Binary search narrows lookups down to at most this many entries, then
+/// finishes with a linear `==` scan (length-checked first and prefetcher
+/// friendly).
+const LINEAR_SCAN_MAX: usize = 12;
+
+/// Binary search narrows `search()` (used by `insert` / `entry`) down to at
+/// most this many entries before finishing with a linear `cmp` scan.
+const SEARCH_LINEAR_MAX: usize = 8;
 
 /// Bulk-built and cloned maps of at least this size get spare capacity for a
 /// few inserts.
@@ -84,20 +89,54 @@ impl ObjectMap {
         Self { entries }
     }
 
-    /// Binary search for `key` in the sorted entries.
+    /// Find `key` or its sorted insertion point in `self.entries`.
+    ///
+    /// Binary-searches down to a small window, then finishes linearly to avoid
+    /// the most branch-mispredicted final probes.
     #[inline]
     fn search(&self, key: &str) -> Result<usize, usize> {
-        self.entries.binary_search_by(|(k, _)| k.as_str().cmp(key))
+        let mut base = 0;
+        let mut slice = self.entries.as_slice();
+        while slice.len() > SEARCH_LINEAR_MAX {
+            let mid = slice.len() / 2;
+            if slice[mid].0.as_str() < key {
+                base += mid + 1;
+                slice = &slice[mid + 1..];
+            } else {
+                slice = &slice[..=mid];
+            }
+        }
+        for (i, (k, _)) in slice.iter().enumerate() {
+            match k.as_str().cmp(key) {
+                Ordering::Less => {}
+                Ordering::Equal => return Ok(base + i),
+                Ordering::Greater => return Err(base + i),
+            }
+        }
+        Err(base + slice.len())
     }
 
     /// Find the position of `key` for lookups.
+    ///
+    /// Binary-searches down to `LINEAR_SCAN_MAX` entries, then finishes with a
+    /// linear `==` scan so mismatches reject on length without `cmp`.
     #[inline]
     fn position(&self, key: &str) -> Option<usize> {
-        if self.entries.len() <= LINEAR_SCAN_MAX {
-            self.entries.iter().position(|(k, _)| k.as_str() == key)
-        } else {
-            self.search(key).ok()
+        let mut base = 0;
+        let mut slice = self.entries.as_slice();
+        while slice.len() > LINEAR_SCAN_MAX {
+            let mid = slice.len() / 2;
+            if slice[mid].0.as_str() < key {
+                base += mid + 1;
+                slice = &slice[mid + 1..];
+            } else {
+                slice = &slice[..=mid];
+            }
         }
+        slice
+            .iter()
+            .position(|(k, _)| k.as_str() == key)
+            .map(|i| base + i)
     }
 
     #[inline]
@@ -906,5 +945,37 @@ mod tests {
 
         assert_eq!(extracted, vec![]);
         assert_eq!(map.get("d"), Some(&Value::from(30)));
+    }
+
+    #[test]
+    fn search_and_position_match_binary_search() {
+        for n in 0..=64 {
+            let map: ObjectMap = (0..n)
+                .map(|i| {
+                    (
+                        KeyString::from(format!("k{:03}", i * 2 + 1)),
+                        Value::from(i64::from(i)),
+                    )
+                })
+                .collect();
+
+            // Check every present key and every gap before, between, and after keys.
+            for probe in 0..=(n * 2 + 2) {
+                let key = format!("k{probe:03}");
+                let expected = map
+                    .entries
+                    .binary_search_by(|(k, _)| k.as_str().cmp(key.as_str()));
+                assert_eq!(
+                    map.search(&key),
+                    expected,
+                    "search mismatch at n={n}, key={key}"
+                );
+                assert_eq!(
+                    map.position(&key),
+                    expected.ok(),
+                    "position mismatch at n={n}, key={key}"
+                );
+            }
+        }
     }
 }
