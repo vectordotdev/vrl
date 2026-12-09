@@ -4537,6 +4537,7 @@ dependencies = [
  "webbrowser",
  "woothee",
  "xxhash-rust",
+ "zmij",
  "zstd",
 ]
 
