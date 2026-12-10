@@ -14,7 +14,7 @@ use crate::diagnostic::{DiagnosticList, DiagnosticMessage};
 use crate::parser::ast::{self, Node, QueryTarget};
 use crate::path::PathPrefix;
 use crate::path::{OwnedTargetPath, OwnedValuePath};
-use crate::prelude::{ArgumentList, expression};
+use crate::prelude::expression;
 use crate::value::Value;
 
 use super::state::TypeState;
@@ -714,14 +714,6 @@ impl<'a> Compiler<'a> {
         Some(target)
     }
 
-    #[allow(clippy::unused_self)]
-    pub(crate) fn check_function_deprecations(
-        &mut self,
-        _func: &FunctionCall,
-        _args: &ArgumentList,
-    ) {
-    }
-
     fn compile_function_call(
         &mut self,
         node: Node<ast::FunctionCall>,
@@ -767,7 +759,7 @@ impl<'a> Compiler<'a> {
         // when validation either subsumes it (E630/FallibleArgument) or
         // accepts the call (in which case the function's own fallibility
         // is re-pushed below via `result.error`).
-        let function_info = self
+        let function_call = self
             .consuming_fallibility(|c| {
                 let arguments: Vec<_> = arguments
                     .into_iter()
@@ -808,8 +800,6 @@ impl<'a> Compiler<'a> {
                     }
                 };
 
-                let arg_list = builder.get_arg_list().clone();
-
                 builder
                     .compile(
                         &state_before_function,
@@ -826,17 +816,16 @@ impl<'a> Compiler<'a> {
                             self.pending_fallibilities
                                 .push(CompilerError::FunctionCallError(e));
                         }
-                        (arg_list, result.function_call)
+                        result.function_call
                     })
             });
 
-        if let Some((args, function)) = &function_info {
-            self.check_function_deprecations(function, args);
+        if let Some(function) = &function_call {
             // Update the final state using the function expression to make sure it's accurate.
             *state = function.type_info(&original_state).state;
         }
 
-        function_info.map(|info| info.1)
+        function_call
     }
 
     fn compile_function_argument(
