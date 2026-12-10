@@ -485,7 +485,6 @@ impl Extend<(KeyString, Value)> for ObjectMap {
 impl<const N: usize> From<[(KeyString, Value); N]> for ObjectMap {
     #[inline]
     fn from(arr: [(KeyString, Value); N]) -> Self {
-        // Builds the map directly from the array, without the temporary `Vec` that `collect` uses.
         Self {
             map: BTreeMap::from(arr),
         }
