@@ -1,4 +1,5 @@
 #![allow(clippy::module_name_repetitions)]
+use std::any::Any;
 use std::convert::AsRef;
 
 use crate::path::OwnedTargetPath;
@@ -70,6 +71,11 @@ pub trait Target: std::fmt::Debug + SecretTarget {
         path: &OwnedTargetPath,
         compact: bool,
     ) -> Result<Option<Value>, String>;
+
+    /// Returns this target as [`Any`] for downcasting. The default is `None`.
+    fn as_any(&self) -> Option<&dyn Any> {
+        None
+    }
 }
 
 /// The Secret trait defines methods for managing secret data associated with a [`Target`] struct.
@@ -567,5 +573,60 @@ mod tests {
 
         let merged = a.merge(b);
         assert_eq!(merged.bindings.len(), 2);
+    }
+
+    #[derive(Debug)]
+    struct EmbedderTarget;
+
+    impl Target for EmbedderTarget {
+        fn target_insert(&mut self, _: &OwnedTargetPath, _: Value) -> Result<(), String> {
+            unimplemented!()
+        }
+
+        fn target_get(&self, _: &OwnedTargetPath) -> Result<Option<&Value>, String> {
+            unimplemented!()
+        }
+
+        fn target_get_mut(&mut self, _: &OwnedTargetPath) -> Result<Option<&mut Value>, String> {
+            unimplemented!()
+        }
+
+        fn target_remove(&mut self, _: &OwnedTargetPath, _: bool) -> Result<Option<Value>, String> {
+            unimplemented!()
+        }
+
+        fn as_any(&self) -> Option<&dyn Any> {
+            Some(self)
+        }
+    }
+
+    impl SecretTarget for EmbedderTarget {
+        fn get_secret(&self, _: &str) -> Option<&str> {
+            unimplemented!()
+        }
+
+        fn insert_secret(&mut self, _: &str, _: &str) {
+            unimplemented!()
+        }
+
+        fn remove_secret(&mut self, _: &str) {
+            unimplemented!()
+        }
+    }
+
+    #[test]
+    fn as_any() {
+        let target: &dyn Target = &EmbedderTarget;
+        let downcast = target
+            .as_any()
+            .and_then(|any| any.downcast_ref::<EmbedderTarget>());
+        assert!(downcast.is_some());
+
+        let target: &dyn Target = &TargetValue {
+            value: value!({}),
+            metadata: value!({}),
+            secrets: Secrets::new(),
+        };
+        assert!(target.as_any().is_none());
     }
 }
