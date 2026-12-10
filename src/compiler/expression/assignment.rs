@@ -218,7 +218,7 @@ fn default_value_on_error(kind: &Kind) -> Value {
     }
 
     if kind.is_regex() {
-        #[allow(clippy::trivial_regex)]
+        #[expect(clippy::trivial_regex, reason = "Empty regex for default value")]
         return Regex::new("").unwrap().into();
     }
 
