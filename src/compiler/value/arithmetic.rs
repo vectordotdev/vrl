@@ -4,7 +4,7 @@
 use std::cmp::Ordering;
 
 use crate::compiler::ExpressionError;
-use crate::value::{ObjectMap, Value};
+use crate::value::Value;
 use bytes::Bytes;
 use bytestring::ByteString;
 use ordered_float::NotNan;
@@ -247,8 +247,9 @@ impl Value {
 
     pub(crate) fn try_merge(self, rhs: Self) -> Result<Self, ValueError> {
         match (self, rhs) {
-            (Value::Object(lhs), Value::Object(rhs)) => {
-                Ok(lhs.into_iter().chain(rhs).collect::<ObjectMap>().into())
+            (Value::Object(mut lhs), Value::Object(rhs)) => {
+                lhs.extend(rhs);
+                Ok(lhs.into())
             }
             (lhs, rhs) => Err(ValueError::Merge(lhs.kind(), rhs.kind())),
         }
@@ -271,6 +272,7 @@ impl Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::value::ObjectMap;
 
     fn float(value: f64) -> Value {
         Value::Float(NotNan::new(value).expect("test value must not be NaN"))

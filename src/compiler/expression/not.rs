@@ -46,6 +46,9 @@ impl Not {
             inner: Box::new(expr),
         })
     }
+    pub(crate) fn inner(&self) -> &Expr {
+        &self.inner
+    }
 }
 
 impl Expression for Not {

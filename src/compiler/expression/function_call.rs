@@ -550,6 +550,7 @@ impl<'a> Builder<'a> {
                 closure,
                 span: call_span,
                 ident: self.function.identifier(),
+                pure: self.function.pure(),
                 function_id: self.function_id,
                 arguments: self.arguments.clone(),
                 warnings,
@@ -685,6 +686,8 @@ pub struct FunctionCall {
     // used for equality check
     pub(crate) ident: &'static str,
 
+    pub(crate) pure: bool,
+
     // May be used by the LLVM runtime. If not, it should be removed
     #[allow(dead_code)]
     function_id: usize,
@@ -745,6 +748,14 @@ impl FunctionCall {
         }
 
         Ok(result)
+    }
+
+    pub(crate) fn arguments(&self) -> &[Node<FunctionArgument>] {
+        &self.arguments
+    }
+
+    pub(crate) fn closure(&self) -> Option<&Closure> {
+        self.closure.as_ref()
     }
 
     #[must_use]

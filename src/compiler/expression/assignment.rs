@@ -6,14 +6,17 @@ use crate::compiler::expression::function_call::InvalidArgumentErrorContext;
 use crate::compiler::{
     CompileConfig, Context, Expression, ExpressionError, Span, TypeDef,
     compiler::CompilerError,
-    expression::{Expr, Resolved, assignment::ErrorVariant::InvalidParentPathSegment},
+    expression::{
+        Expr, FunctionCall, Query, Resolved, assignment::ErrorVariant::InvalidParentPathSegment,
+        container, query, unary,
+    },
     parser::{
         Node,
         ast::{self, Ident},
     },
     state::{TypeInfo, TypeState},
     type_def::Details,
-    value::kind::DefaultValue,
+    value::{ValueError, kind::DefaultValue},
 };
 use crate::diagnostic::{DiagnosticMessage, Label, Note};
 use crate::path::{OwnedSegment, OwnedTargetPath};
@@ -23,6 +26,7 @@ use crate::value::{Kind, Value};
 #[derive(Clone, PartialEq)]
 pub struct Assignment {
     variant: Variant<Target, Expr>,
+    merge_in_place: bool,
 }
 
 impl Assignment {
@@ -165,7 +169,12 @@ impl Assignment {
             }
         };
 
-        Ok(Self { variant })
+        let merge_in_place = can_merge_in_place(&variant);
+
+        Ok(Self {
+            variant,
+            merge_in_place,
+        })
     }
 
     /// Get a list of targets for this assignment.
@@ -184,6 +193,226 @@ impl Assignment {
         }
 
         targets
+    }
+
+    fn should_merge_in_place(&self, ctx: &Context) -> bool {
+        if !self.merge_in_place {
+            return false;
+        }
+        let target = match &self.variant {
+            Variant::Single { target, .. } => target,
+            Variant::Infallible { ok, .. } => ok,
+        };
+        !matches!(target, Target::External(_)) || ctx.target().supports_in_place_mutation()
+    }
+
+    fn resolve_merge_in_place<const NEED_VALUE: bool>(&self, ctx: &mut Context) -> Resolved {
+        use Variant::{Infallible, Single};
+
+        let (Single { expr, .. } | Infallible { expr, .. }) = &self.variant;
+        let Expr::Op(op) = expr.as_ref() else {
+            unreachable!("merge_in_place requires Op");
+        };
+
+        match &self.variant {
+            Single { target, .. } => {
+                let rhs = op.rhs.resolve(ctx)?;
+                target.merge_in_place::<NEED_VALUE>(rhs, ctx)
+            }
+            Infallible {
+                ok, err, default, ..
+            } => match op
+                .rhs
+                .resolve(ctx)
+                .and_then(|rhs| ok.merge_in_place::<NEED_VALUE>(rhs, ctx))
+            {
+                Ok(value) => {
+                    // `value` was cloned (when NEED_VALUE) before writing `err`,
+                    // preserving semantics even when `ok` and `err` alias.
+                    err.insert(Value::Null, ctx);
+                    Ok(value)
+                }
+                Err(error) => {
+                    if matches!(
+                        error,
+                        ExpressionError::Interrupted | ExpressionError::Break { .. }
+                    ) {
+                        return Err(error);
+                    }
+
+                    ok.insert(default.clone(), ctx);
+                    let value = Value::from(error.to_string());
+                    if NEED_VALUE {
+                        err.insert(value.clone(), ctx);
+                        Ok(value)
+                    } else {
+                        err.insert(value, ctx);
+                        Ok(Value::Null)
+                    }
+                }
+            },
+        }
+    }
+}
+
+/// Returns `true` when `target = target | rhs` (including `target |= rhs`) can
+/// safely merge `rhs` into `target` in place without changing program semantics.
+fn can_merge_in_place(variant: &Variant<Target, Expr>) -> bool {
+    let (target, expr) = match variant {
+        Variant::Single { target, expr } => (target, expr.as_ref()),
+        Variant::Infallible { ok, expr, .. } => (ok, expr.as_ref()),
+    };
+
+    let Expr::Op(op) = expr else {
+        return false;
+    };
+
+    if op.opcode != ast::Opcode::Merge {
+        return false;
+    }
+
+    let lhs_matches = match op.lhs.as_ref() {
+        Expr::Query(query) => query_matches_target(query, target),
+        Expr::Variable(var) => matches!(
+            target,
+            Target::Internal(ident, path) if var.ident() == ident && path.is_root()
+        ),
+        _ => false,
+    };
+
+    if !lhs_matches {
+        return false;
+    }
+
+    !expr_may_mutate_target(&op.rhs, target)
+}
+
+fn query_matches_target(query: &Query, target: &Target) -> bool {
+    match (query.target(), target) {
+        (query::Target::External(prefix), Target::External(target_path)) => {
+            *prefix == target_path.prefix && *query.path() == target_path.path
+        }
+        (query::Target::Internal(var), Target::Internal(ident, path)) => {
+            var.ident() == ident && query.path() == path
+        }
+        _ => false,
+    }
+}
+
+fn paths_may_overlap(a: &OwnedValuePath, b: &OwnedValuePath) -> bool {
+    for (s1, s2) in a.segments.iter().zip(b.segments.iter()) {
+        match (s1, s2) {
+            (OwnedSegment::Field(f1), OwnedSegment::Field(f2)) if f1 != f2 => return false,
+            (OwnedSegment::Index(i1), OwnedSegment::Index(i2)) if *i1 < 0 || *i2 < 0 => {
+                return true;
+            }
+            (OwnedSegment::Index(i1), OwnedSegment::Index(i2)) if i1 != i2 => return false,
+            (OwnedSegment::Field(_), OwnedSegment::Field(_))
+            | (OwnedSegment::Index(_), OwnedSegment::Index(_)) => {}
+            // Mixed Field/Index at the same depth can replace the parent container.
+            _ => return true,
+        }
+    }
+    true
+}
+
+fn targets_may_overlap(a: &Target, b: &Target) -> bool {
+    match (a, b) {
+        (Target::External(p1), Target::External(p2)) => {
+            p1.prefix == p2.prefix && paths_may_overlap(&p1.path, &p2.path)
+        }
+        (Target::Internal(i1, p1), Target::Internal(i2, p2)) => {
+            i1 == i2 && paths_may_overlap(p1, p2)
+        }
+        _ => false,
+    }
+}
+
+fn container_may_mutate_target(container: &container::Container, target: &Target) -> bool {
+    match &container.variant {
+        container::Variant::Group(group) => expr_may_mutate_target(group.inner(), target),
+        container::Variant::Block(block) => block
+            .exprs()
+            .iter()
+            .any(|e| expr_may_mutate_target(e, target)),
+        container::Variant::Array(array) => array.iter().any(|e| expr_may_mutate_target(e, target)),
+        container::Variant::Object(object) => {
+            object.values().any(|e| expr_may_mutate_target(e, target))
+        }
+    }
+}
+
+fn call_may_mutate_target(call: &FunctionCall, target: &Target) -> bool {
+    if !call.pure {
+        return true;
+    }
+
+    if call
+        .arguments()
+        .iter()
+        .any(|arg| expr_may_mutate_target(arg.inner().expr(), target))
+    {
+        return true;
+    }
+
+    if let Some(closure) = call.closure()
+        && closure
+            .block
+            .exprs()
+            .iter()
+            .any(|e| expr_may_mutate_target(e, target))
+    {
+        return true;
+    }
+
+    false
+}
+
+/// Conservatively returns `true` if evaluating `expr` could mutate `target`.
+fn expr_may_mutate_target(expr: &Expr, target: &Target) -> bool {
+    match expr {
+        Expr::Literal(_) | Expr::Variable(_) | Expr::Noop(_) | Expr::Break(_) => false,
+        Expr::Abort(_) | Expr::Return(_) => true,
+        Expr::Unary(unary) => match unary.variant() {
+            unary::Variant::Not(not) => expr_may_mutate_target(not.inner(), target),
+        },
+        Expr::Op(op) => {
+            expr_may_mutate_target(&op.lhs, target) || expr_may_mutate_target(&op.rhs, target)
+        }
+        Expr::Container(container) => container_may_mutate_target(container, target),
+        Expr::IfStatement(if_stmt) => {
+            if_stmt
+                .predicate
+                .exprs()
+                .iter()
+                .any(|e| expr_may_mutate_target(e, target))
+                || if_stmt
+                    .if_block
+                    .exprs()
+                    .iter()
+                    .any(|e| expr_may_mutate_target(e, target))
+                || if_stmt
+                    .else_block
+                    .as_ref()
+                    .is_some_and(|b| b.exprs().iter().any(|e| expr_may_mutate_target(e, target)))
+        }
+        Expr::Query(query) => match query.target() {
+            query::Target::Internal(_) | query::Target::External(_) => false,
+            query::Target::FunctionCall(call) => call_may_mutate_target(call, target),
+            query::Target::Container(container) => container_may_mutate_target(container, target),
+        },
+        Expr::Assignment(assignment) => match &assignment.variant {
+            Variant::Single {
+                target: assign_target,
+                expr,
+            } => targets_may_overlap(assign_target, target) || expr_may_mutate_target(expr, target),
+            Variant::Infallible { ok, err, expr, .. } => {
+                targets_may_overlap(ok, target)
+                    || targets_may_overlap(err, target)
+                    || expr_may_mutate_target(expr, target)
+            }
+        },
+        Expr::FunctionCall(call) => call_may_mutate_target(call, target),
     }
 }
 
@@ -307,11 +536,19 @@ fn verify_overwritable(
 
 impl Expression for Assignment {
     fn resolve(&self, ctx: &mut Context) -> Resolved {
-        self.variant.resolve(ctx)
+        if self.should_merge_in_place(ctx) {
+            self.resolve_merge_in_place::<true>(ctx)
+        } else {
+            self.variant.resolve(ctx)
+        }
     }
 
     fn resolve_unused(&self, ctx: &mut Context) -> Result<(), ExpressionError> {
-        self.variant.resolve_unused(ctx)
+        if self.should_merge_in_place(ctx) {
+            self.resolve_merge_in_place::<false>(ctx).map(|_| ())
+        } else {
+            self.variant.resolve_unused(ctx)
+        }
     }
 
     fn type_info(&self, state: &TypeState) -> TypeInfo {
@@ -416,6 +653,32 @@ impl Target {
             External(path) => {
                 drop(ctx.target_mut().target_insert(path, value));
             }
+        }
+    }
+
+    fn merge_in_place<const NEED_VALUE: bool>(&self, rhs: Value, ctx: &mut Context) -> Resolved {
+        use Target::{External, Internal, Noop};
+
+        let lhs = match self {
+            Noop => unreachable!("noop target cannot merge in place"),
+            Internal(ident, path) => ctx
+                .state_mut()
+                .variable_mut(ident)
+                .and_then(|v| v.get_mut(path)),
+            External(path) => ctx.target_mut().target_get_mut(path).ok().flatten(),
+        };
+
+        match (lhs, rhs) {
+            (Some(Value::Object(lhs_map)), Value::Object(rhs_map)) => {
+                lhs_map.extend(rhs_map);
+                if NEED_VALUE {
+                    Ok(Value::Object(lhs_map.clone()))
+                } else {
+                    Ok(Value::Null)
+                }
+            }
+            (Some(lhs), rhs) => Err(ValueError::Merge(lhs.kind(), rhs.kind()).into()),
+            (None, rhs) => Err(ValueError::Merge(Kind::null(), rhs.kind()).into()),
         }
     }
 
@@ -1079,5 +1342,463 @@ mod test {
                 )
             })
             .collect()
+    }
+
+    #[cfg(feature = "stdlib")]
+    mod merge_in_place_tests {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        use super::super::*;
+        use crate::compiler::{
+            Program, SecretTarget, Target as RuntimeTarget, TargetValue, TimeZone, compile,
+            runtime::Runtime,
+        };
+        use crate::value;
+        use crate::value::Secrets;
+
+        fn find_last_assignment(program: &Program) -> &Assignment {
+            program
+                .expressions
+                .exprs()
+                .iter()
+                .rev()
+                .find_map(|expr| match expr {
+                    Expr::Assignment(a) => Some(a),
+                    _ => None,
+                })
+                .expect("expected an Assignment expression")
+        }
+
+        fn compiles_with_merge_in_place(src: &str) -> bool {
+            let program = compile(src, &crate::stdlib::all())
+                .unwrap_or_else(|d| panic!("compile failed for `{src}`: {d:?}"))
+                .program;
+            find_last_assignment(&program).merge_in_place
+        }
+
+        #[test]
+        fn detects_safe_in_place_merges() {
+            assert!(compiles_with_merge_in_place(r#". |= { "b": 2 }"#));
+            assert!(compiles_with_merge_in_place(r#". = . | { "b": 2 }"#));
+            assert!(compiles_with_merge_in_place(
+                ". |= object!(parse_json!(string!(.msg)))"
+            ));
+            assert!(compiles_with_merge_in_place(
+                r#".foo = {}; .foo |= { "b": 2 }"#
+            ));
+            assert!(compiles_with_merge_in_place(
+                r#".foo = {}; .foo |= { .bar = 1; { "b": 2 } }"#
+            ));
+            assert!(compiles_with_merge_in_place(r#"x = {}; x |= { "b": 2 }"#));
+            assert!(compiles_with_merge_in_place(
+                r#"x = { "a": {} }; x.a |= { x.b = 1; { "b": 2 } }"#
+            ));
+            assert!(compiles_with_merge_in_place(
+                "., err |= parse_key_value(string!(.msg))"
+            ));
+            assert!(compiles_with_merge_in_place(r#"% = {}; % |= { "b": 2 }"#));
+            // Cross-prefix mutations are disjoint
+            assert!(compiles_with_merge_in_place(
+                r#"% = {}; % |= { .a = 1; { "b": 2 } }"#
+            ));
+            assert!(compiles_with_merge_in_place(
+                r#". |= { %a = 1; { "b": 2 } }"#
+            ));
+            // Disjoint non-negative array indices
+            assert!(compiles_with_merge_in_place(
+                r#".a = [{}, {}]; .a[0] |= { .a[1] = 2; { "b": 2 } }"#
+            ));
+        }
+
+        #[test]
+        fn falls_back_when_rhs_may_mutate_target() {
+            // Non-matching LHS
+            assert!(!compiles_with_merge_in_place(
+                r#".b = {}; .a = .b | { "x": 1 }"#
+            ));
+            // Impure function (`del`)
+            assert!(!compiles_with_merge_in_place(
+                r#". |= { del(.a); { "b": 2 } }"#
+            ));
+            // Assignment to descendant of target
+            assert!(!compiles_with_merge_in_place(
+                r#". |= { .a = 99; { "b": 2 } }"#
+            ));
+            assert!(!compiles_with_merge_in_place(
+                r#".foo = {}; .foo |= { .foo.x = 1; { "b": 2 } }"#
+            ));
+            // Assignment to ancestor of target
+            assert!(!compiles_with_merge_in_place(
+                r#".foo = {}; .foo.bar = {}; .foo.bar |= { .foo = { "bar": { "x": 1 } }; { "b": 2 } }"#
+            ));
+            // Same metadata prefix
+            assert!(!compiles_with_merge_in_place(
+                r#"% = {}; % |= { %a = 1; { "b": 2 } }"#
+            ));
+            // Mutation of same internal variable
+            assert!(!compiles_with_merge_in_place(
+                r#"x = {}; x |= { x.a = 1; { "b": 2 } }"#
+            ));
+            // Mutation inside a closure
+            assert!(!compiles_with_merge_in_place(
+                r#". |= { for_each(.) -> |_k, _v| { .a = 1 }; { "b": 2 } }"#
+            ));
+            // Negative array index with distinct deeper field can still shift elements
+            assert!(!compiles_with_merge_in_place(
+                r#"
+                .a = if .long == true {
+                    [{ "b": { "x": 1 }, "c": 0 }, { "b": { "w": 9 }, "c": 0 }]
+                } else {
+                    [{ "b": { "x": 1 }, "c": 0 }]
+                }
+                .a[0].b |= { .a[-2].c = 20; { "y": 2 } }
+                "#
+            ));
+            // Nested infallible `err` target mutating outer target
+            assert!(!compiles_with_merge_in_place(
+                r#". |= { x, .a = parse_int("bad"); { "b": 2 } }"#
+            ));
+        }
+
+        #[derive(Debug)]
+        struct CountingTarget {
+            inner: TargetValue,
+            gets: AtomicUsize,
+            get_muts: AtomicUsize,
+            inserts: AtomicUsize,
+        }
+
+        impl CountingTarget {
+            fn new(value: Value) -> Self {
+                Self {
+                    inner: TargetValue {
+                        value,
+                        metadata: Value::Object(crate::value::ObjectMap::default()),
+                        secrets: Secrets::default(),
+                    },
+                    gets: AtomicUsize::new(0),
+                    get_muts: AtomicUsize::new(0),
+                    inserts: AtomicUsize::new(0),
+                }
+            }
+        }
+
+        impl SecretTarget for CountingTarget {
+            fn get_secret(&self, key: &str) -> Option<&str> {
+                self.inner.get_secret(key)
+            }
+            fn insert_secret(&mut self, key: &str, value: &str) {
+                self.inner.insert_secret(key, value);
+            }
+            fn remove_secret(&mut self, key: &str) {
+                self.inner.remove_secret(key);
+            }
+        }
+
+        impl RuntimeTarget for CountingTarget {
+            fn target_insert(
+                &mut self,
+                path: &OwnedTargetPath,
+                value: Value,
+            ) -> Result<(), String> {
+                self.inserts.fetch_add(1, Ordering::Relaxed);
+                self.inner.target_insert(path, value)
+            }
+            fn target_get(&self, path: &OwnedTargetPath) -> Result<Option<&Value>, String> {
+                self.gets.fetch_add(1, Ordering::Relaxed);
+                self.inner.target_get(path)
+            }
+            fn target_get_mut(
+                &mut self,
+                path: &OwnedTargetPath,
+            ) -> Result<Option<&mut Value>, String> {
+                self.get_muts.fetch_add(1, Ordering::Relaxed);
+                self.inner.target_get_mut(path)
+            }
+            fn target_remove(
+                &mut self,
+                path: &OwnedTargetPath,
+                compact: bool,
+            ) -> Result<Option<Value>, String> {
+                self.inner.target_remove(path, compact)
+            }
+            fn supports_in_place_mutation(&self) -> bool {
+                true
+            }
+        }
+
+        #[derive(Debug)]
+        struct NonInPlaceTarget {
+            inner: TargetValue,
+            inserts: AtomicUsize,
+        }
+
+        impl SecretTarget for NonInPlaceTarget {
+            fn get_secret(&self, key: &str) -> Option<&str> {
+                self.inner.get_secret(key)
+            }
+            fn insert_secret(&mut self, key: &str, value: &str) {
+                self.inner.insert_secret(key, value);
+            }
+            fn remove_secret(&mut self, key: &str) {
+                self.inner.remove_secret(key);
+            }
+        }
+
+        impl RuntimeTarget for NonInPlaceTarget {
+            fn target_insert(
+                &mut self,
+                path: &OwnedTargetPath,
+                value: Value,
+            ) -> Result<(), String> {
+                self.inserts.fetch_add(1, Ordering::Relaxed);
+                self.inner.target_insert(path, value)
+            }
+            fn target_get(&self, path: &OwnedTargetPath) -> Result<Option<&Value>, String> {
+                self.inner.target_get(path)
+            }
+            fn target_get_mut(
+                &mut self,
+                _path: &OwnedTargetPath,
+            ) -> Result<Option<&mut Value>, String> {
+                Err("target_get_mut unsupported".to_owned())
+            }
+            fn target_remove(
+                &mut self,
+                path: &OwnedTargetPath,
+                compact: bool,
+            ) -> Result<Option<Value>, String> {
+                self.inner.target_remove(path, compact)
+            }
+        }
+
+        #[test]
+        fn resolve_unused_merges_in_place_without_cloning_or_reinserting() {
+            let program = compile(r#". |= { "b": 2, "a": 10 }; null"#, &crate::stdlib::all())
+                .unwrap()
+                .program;
+            let mut target = CountingTarget::new(value!({ "a": 1, "c": 3 }));
+            let mut runtime = Runtime::default();
+
+            let result = runtime
+                .resolve(&mut target, &program, &TimeZone::default())
+                .unwrap();
+
+            assert_eq!(result, Value::Null);
+            assert_eq!(target.inner.value, value!({ "a": 10, "b": 2, "c": 3 }));
+            // 1 get is from Runtime::resolve_inner validating root exists; 0 gets from `. |= ...`.
+            assert_eq!(target.gets.load(Ordering::Relaxed), 1);
+            assert_eq!(target.get_muts.load(Ordering::Relaxed), 1);
+            assert_eq!(target.inserts.load(Ordering::Relaxed), 0);
+        }
+
+        #[test]
+        fn resolve_unused_infallible_merges_in_place_without_cloning() {
+            let program = compile(
+                r#"., err |= parse_key_value("b=2"); null"#,
+                &crate::stdlib::all(),
+            )
+            .unwrap()
+            .program;
+            let mut target = CountingTarget::new(value!({ "a": 1 }));
+            let mut runtime = Runtime::default();
+
+            let result = runtime
+                .resolve(&mut target, &program, &TimeZone::default())
+                .unwrap();
+
+            assert_eq!(result, Value::Null);
+            assert_eq!(target.inner.value, value!({ "a": 1, "b": "2" }));
+            assert_eq!(target.gets.load(Ordering::Relaxed), 1);
+            assert_eq!(target.get_muts.load(Ordering::Relaxed), 1);
+            assert_eq!(target.inserts.load(Ordering::Relaxed), 0);
+        }
+
+        #[test]
+        fn custom_target_without_in_place_support_falls_back_to_target_insert() {
+            let program = compile(r#". |= { "b": 2 }; null"#, &crate::stdlib::all())
+                .unwrap()
+                .program;
+            let mut target = NonInPlaceTarget {
+                inner: TargetValue {
+                    value: value!({ "a": 1 }),
+                    metadata: value!({}),
+                    secrets: Secrets::default(),
+                },
+                inserts: AtomicUsize::new(0),
+            };
+
+            let result = Runtime::default()
+                .resolve(&mut target, &program, &TimeZone::default())
+                .unwrap();
+
+            assert_eq!(result, Value::Null);
+            assert_eq!(target.inner.value, value!({ "a": 1, "b": 2 }));
+            assert_eq!(target.inserts.load(Ordering::Relaxed), 1);
+        }
+
+        fn disable_merge_in_place(expr: &mut Expr) {
+            match expr {
+                Expr::Assignment(a) => {
+                    a.merge_in_place = false;
+                    match &mut a.variant {
+                        Variant::Single { expr, .. } | Variant::Infallible { expr, .. } => {
+                            disable_merge_in_place(expr);
+                        }
+                    }
+                }
+                Expr::Container(c) => {
+                    if let container::Variant::Block(b) = &mut c.variant {
+                        for e in b.exprs_mut() {
+                            disable_merge_in_place(e);
+                        }
+                    }
+                }
+                Expr::IfStatement(i) => {
+                    for e in i.if_block.exprs_mut() {
+                        disable_merge_in_place(e);
+                    }
+                    if let Some(else_block) = &mut i.else_block {
+                        for e in else_block.exprs_mut() {
+                            disable_merge_in_place(e);
+                        }
+                    }
+                }
+                Expr::Op(op) => {
+                    disable_merge_in_place(&mut op.lhs);
+                    disable_merge_in_place(&mut op.rhs);
+                }
+                _ => {}
+            }
+        }
+
+        #[test]
+        #[allow(clippy::too_many_lines)]
+        fn equivalence_with_fallback_across_edge_cases() {
+            // (source, initial event, expected `merge_in_place` on last assignment)
+            let cases: &[(&str, Value, bool)] = &[
+                (r#". |= { "b": 2 }"#, value!({ "a": 1 }), true),
+                (r#". |= { "a": 2, "b": 3 }"#, value!({ "a": 1 }), true),
+                (r#". |= { "b": 2 }; null"#, value!({ "a": 1 }), true),
+                (
+                    r#".foo = object!(.foo); .foo |= { "b": 2 }"#,
+                    value!({ "foo": { "a": 1 } }),
+                    true,
+                ),
+                (
+                    r#".foo = object!(.foo); .foo |= { .bar = 9; { "b": 2 } }"#,
+                    value!({ "foo": { "a": 1 } }),
+                    true,
+                ),
+                (r#"x = { "a": 1 }; x |= { "b": 2 }; x"#, value!({}), true),
+                (
+                    r#"x = { "a": { "k": 1 } }; x.a |= { x.b = 9; { "b": 2 } }; x"#,
+                    value!({}),
+                    true,
+                ),
+                (r#"% = { "a": 1 }; % |= { "b": 2 }"#, value!({}), true),
+                (
+                    r#"% = { "a": 1 }; % |= { .x = 9; { "b": 2 } }"#,
+                    value!({}),
+                    true,
+                ),
+                (
+                    r#"., err |= parse_key_value("b=2")"#,
+                    value!({ "a": 1 }),
+                    true,
+                ),
+                (
+                    r#"., err |= object(parse_json!("123"))"#,
+                    value!({ "a": 1 }),
+                    true,
+                ),
+                // `ok` and `err` alias or overlap:
+                (
+                    r#".a = object!(.a); .a, .a |= parse_key_value("b=2")"#,
+                    value!({ "a": { "x": 1 } }),
+                    true,
+                ),
+                (
+                    r#".a = object!(.a); .a, .a |= object(parse_json!("123"))"#,
+                    value!({ "a": { "x": 1 } }),
+                    true,
+                ),
+                (
+                    r#"., .err |= parse_key_value("b=2")"#,
+                    value!({ "a": 1 }),
+                    true,
+                ),
+                (
+                    r#"., .err |= object(parse_json!("123"))"#,
+                    value!({ "a": 1 }),
+                    true,
+                ),
+                // Runtime non-object target:
+                (r#". |= { "b": 2 }"#, value!(1), true),
+                (r#"., err |= parse_key_value("b=2")"#, value!(1), true),
+                // RHS mutates target (must fall back and preserve snapshot semantics):
+                (r#". |= { del(.a); { "b": 2 } }"#, value!({ "a": 1 }), false),
+                (r#". |= { .a = 99; { "b": 2 } }"#, value!({ "a": 1 }), false),
+                (
+                    r#". |= { for_each(.) -> |_k, _v| { .a = 99 }; { "b": 2 } }"#,
+                    value!({ "a": 1 }),
+                    false,
+                ),
+                // Negative index shifting elements across deeper distinct fields:
+                (
+                    r#"
+                    .a = if .long == true {
+                        [{ "b": { "x": 1 }, "c": 0 }, { "b": { "w": 9 }, "c": 0 }]
+                    } else {
+                        [{ "b": { "x": 1 }, "c": 0 }]
+                    }
+                    .a[0].b |= { .a[-2].c = 20; { "y": 2 } }
+                    "#,
+                    value!({ "long": false }),
+                    false,
+                ),
+            ];
+
+            for (src, initial, expected_in_place) in cases {
+                let optimized = compile(src, &crate::stdlib::all())
+                    .unwrap_or_else(|d| panic!("compile failed for `{src}`: {d:?}"))
+                    .program;
+                assert_eq!(
+                    find_last_assignment(&optimized).merge_in_place,
+                    *expected_in_place,
+                    "unexpected merge_in_place flag for `{src}`"
+                );
+                let mut baseline = optimized.clone();
+                for expr in baseline.expressions.exprs_mut() {
+                    disable_merge_in_place(expr);
+                }
+
+                let mut opt_target = TargetValue {
+                    value: initial.clone(),
+                    metadata: value!({}),
+                    secrets: Secrets::default(),
+                };
+                let mut base_target = TargetValue {
+                    value: initial.clone(),
+                    metadata: value!({}),
+                    secrets: Secrets::default(),
+                };
+
+                let opt_res =
+                    Runtime::default().resolve(&mut opt_target, &optimized, &TimeZone::default());
+                let base_res =
+                    Runtime::default().resolve(&mut base_target, &baseline, &TimeZone::default());
+
+                assert_eq!(opt_res, base_res, "result mismatch for `{src}`");
+                assert_eq!(
+                    opt_target.value, base_target.value,
+                    "event mismatch for `{src}`"
+                );
+                assert_eq!(
+                    opt_target.metadata, base_target.metadata,
+                    "metadata mismatch for `{src}`"
+                );
+            }
+        }
     }
 }

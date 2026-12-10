@@ -41,6 +41,11 @@ impl Block {
     pub fn exprs(&self) -> &Vec<Expr> {
         &self.inner
     }
+
+    #[cfg(test)]
+    pub(crate) fn exprs_mut(&mut self) -> &mut [Expr] {
+        &mut self.inner
+    }
 }
 
 impl Expression for Block {

@@ -67,6 +67,11 @@ pub trait Function: Send + Sync + fmt::Debug {
 
     /// Whether a function is pure or not. When a function is pure, it is
     /// idempotent and has no side-effects. Otherwise, it is impure.
+    ///
+    /// The compiler relies on `pure() == true` to guarantee that the function
+    /// does not mutate the runtime target or local variables via
+    /// [`Context::target_mut`] / [`Context::state_mut`]. Custom functions that
+    /// perform such mutations must override this to return `false`.
     fn pure(&self) -> bool {
         true
     }

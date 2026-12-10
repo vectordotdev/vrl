@@ -18,6 +18,10 @@ impl Group {
             inner: Box::new(inner),
         }
     }
+
+    pub(crate) fn inner(&self) -> &Expr {
+        &self.inner
+    }
 }
 
 impl Expression for Group {
