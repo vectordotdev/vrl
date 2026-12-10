@@ -1,5 +1,9 @@
 use std::{convert::TryFrom, fmt};
 
+use chrono::{TimeZone, Utc};
+use ordered_float::NotNan;
+use regex::Regex;
+
 use crate::compiler::codes;
 use crate::compiler::expression::function_call::FunctionCallError::InvalidArgumentKind;
 use crate::compiler::expression::function_call::InvalidArgumentErrorContext;
@@ -13,11 +17,11 @@ use crate::compiler::{
     },
     state::{TypeInfo, TypeState},
     type_def::Details,
-    value::kind::DefaultValue,
 };
 use crate::diagnostic::{DiagnosticMessage, Label, Note};
 use crate::path::{OwnedSegment, OwnedTargetPath};
 use crate::path::{OwnedValuePath, PathPrefix};
+use crate::value;
 use crate::value::{Kind, Value};
 
 #[derive(Clone, PartialEq)]
@@ -140,8 +144,7 @@ impl Assignment {
                     expr.clone(),
                 )?;
 
-                let type_def = type_def.infallible();
-                let default_value = type_def.default_value();
+                let default_value = default_value_on_error(type_def.kind());
 
                 // "err" target is assigned `null` or a string containing the
                 // error message.
@@ -185,6 +188,49 @@ impl Assignment {
 
         targets
     }
+}
+
+/// Returns the fallback for the `ok` target when the expression fails.
+/// Unknown or inexact kinds fall back to `null`.
+fn default_value_on_error(kind: &Kind) -> Value {
+    if kind.is_bytes() {
+        return value!("");
+    }
+
+    if kind.is_integer() {
+        return value!(0_i64);
+    }
+
+    if kind.is_float() {
+        return value!(NotNan::new(0.0).unwrap());
+    }
+
+    if kind.is_boolean() {
+        return value!(false);
+    }
+
+    if kind.is_timestamp() {
+        return Utc
+            .timestamp_opt(0, 0)
+            .single()
+            .expect("invalid timestamp")
+            .into();
+    }
+
+    if kind.is_regex() {
+        #[allow(clippy::trivial_regex)]
+        return Regex::new("").unwrap().into();
+    }
+
+    if kind.is_array() {
+        return value!([]);
+    }
+
+    if kind.is_object() {
+        return value!({});
+    }
+
+    Value::Null
 }
 
 fn verify_mutable(
