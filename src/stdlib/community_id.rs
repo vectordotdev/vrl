@@ -26,7 +26,7 @@ fn community_id(
         .map_err(|err| format!("protocol must be between 0 and 255: {err}"))?;
 
     let src_port = src_port
-        .map(VrlValueConvert::try_integer)
+        .map(Value::try_integer)
         .transpose()?
         .map(|value| {
             u16::try_from(value)
@@ -35,7 +35,7 @@ fn community_id(
         .transpose()?;
 
     let dst_port = dst_port
-        .map(VrlValueConvert::try_integer)
+        .map(Value::try_integer)
         .transpose()?
         .map(|value| {
             u16::try_from(value)
@@ -44,7 +44,7 @@ fn community_id(
         .transpose()?;
 
     let seed = seed
-        .map(VrlValueConvert::try_integer)
+        .map(Value::try_integer)
         .transpose()?
         .map_or(Ok(0), u16::try_from)
         .map_err(|err| format!("seed must be between 0 and 65535: {err}"))?;

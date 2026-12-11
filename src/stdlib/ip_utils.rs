@@ -1,5 +1,5 @@
 use crate::compiler::ExpressionError;
-use crate::prelude::{VrlValueConvert, value::Value};
+use crate::prelude::value::Value;
 use std::convert::TryInto;
 
 pub(crate) fn to_key<const N: usize>(

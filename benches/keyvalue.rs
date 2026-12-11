@@ -14,7 +14,7 @@ fn make_filter() -> KeyValueFilter {
         re_pattern: keyvalue::regex_from_config(
             "=",
             r"\w.\-_@",
-            quotes.clone(),
+            quotes,
             &("|".to_string(), "|".to_string()),
         )
         .unwrap(),

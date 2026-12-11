@@ -53,10 +53,6 @@ pub(crate) struct CallCompilationResult {
 }
 
 impl<'a> Builder<'a> {
-    pub(crate) fn get_arg_list(&self) -> &ArgumentList {
-        &self.list
-    }
-
     pub(crate) fn supports_break(&self) -> bool {
         self.function
             .closure()
@@ -482,11 +478,7 @@ impl<'a> Builder<'a> {
 
         let expr = self
             .function
-            .compile(
-                state_before_function_args,
-                &mut compile_ctx,
-                self.list.clone(),
-            )
+            .compile(state_before_function_args, &mut compile_ctx, self.list)
             .map_err(|error| FunctionCallError::Compilation { call_span, error })?;
 
         // Re-insert the external context into the compiler state.

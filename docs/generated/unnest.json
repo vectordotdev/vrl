@@ -2,7 +2,7 @@
   "anchor": "unnest",
   "name": "unnest",
   "category": "Object",
-  "description": "Unnest an array field from an object to create an array of objects using that field; keeping all other fields.\n\nAssigning the array result of this to `.` results in multiple events being emitted from `remap`. See the\n[`remap` transform docs](/docs/reference/configuration/transforms/remap/#emitting-multiple-log-events) for more details.\n\nThis is also referred to as `explode` in some languages.",
+  "description": "Expand an array at the given path into one output value per element.\n\nAssigning the array result of this to `.` results in multiple events being emitted from `remap`. See the\n[`remap` transform docs](/docs/reference/configuration/transforms/remap/#emitting-multiple-log-events) for more details.\n\nThis is also referred to as `explode` in some languages.",
   "arguments": [
     {
       "name": "path",
@@ -16,10 +16,6 @@
   "return": {
     "types": [
       "array"
-    ],
-    "rules": [
-      "Returns an array of objects that matches the original object, but each with the specified path replaced with a single element from the original path.",
-      "When `path` traverses array indices (for example, `.a[0].events` or `.a[0]`), empty intermediate containers are pruned before each element is reinserted at `path`, which may shift or overwrite subsequent array elements."
     ]
   },
   "internal_failure_reasons": [
@@ -55,6 +51,50 @@
           "event": {
             "messages": "message 2"
           }
+        }
+      ]
+    },
+    {
+      "title": "Unnest at a positive index and overwrite a later entry",
+      "source": ". = {\"batches\": [[\"before\"], [1, 2], [\"after\"]]}\n. = unnest(.batches[1])\n",
+      "return": [
+        {
+          "batches": [
+            [
+              "before"
+            ],
+            1
+          ]
+        },
+        {
+          "batches": [
+            [
+              "before"
+            ],
+            2
+          ]
+        }
+      ]
+    },
+    {
+      "title": "Unnest at a negative index and overwrite an earlier entry",
+      "source": ". = {\"batches\": [[\"before\"], [1, 2], [\"after\"]]}\n. = unnest(.batches[-2])\n",
+      "return": [
+        {
+          "batches": [
+            1,
+            [
+              "after"
+            ]
+          ]
+        },
+        {
+          "batches": [
+            2,
+            [
+              "after"
+            ]
+          ]
         }
       ]
     }

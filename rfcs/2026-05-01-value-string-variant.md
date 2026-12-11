@@ -164,7 +164,7 @@ One checkbox per planned PR. Later PRs depend on earlier ones in listed order.
 - [`bytes` crate](https://crates.io/crates/bytes) -- current `Value::Bytes` storage.
 - [src/value/value.rs](../src/value/value.rs) -- current `Value` enum definition.
 - [src/value/kind.rs](../src/value/kind.rs) -- current `Kind` type system.
-- [src/compiler/value/convert.rs](../src/compiler/value/convert.rs) -- `VrlValueConvert::try_bytes` chokepoint used to extract bytes.
+- [src/compiler/value/convert.rs](../src/compiler/value/convert.rs) -- `Value::try_bytes` chokepoint used to extract bytes.
 - [src/compiler/value/arithmetic.rs](../src/compiler/value/arithmetic.rs) -- runtime `+`, `*`, comparison ops on string values.
 - [src/compiler/expression/op.rs](../src/compiler/expression/op.rs) -- type-level infallibility analysis for arithmetic.
 - [src/compiler/expression/literal.rs](../src/compiler/expression/literal.rs) -- VRL string literals (currently produce `Value::Bytes`).

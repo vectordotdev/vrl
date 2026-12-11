@@ -3,10 +3,11 @@ pub mod cmd;
 pub use cmd::{Opts, docs};
 
 use crate::compiler::Function;
-use crate::compiler::value::kind;
+use crate::compiler::function::kind_from_bits;
 use crate::core::Value;
 use crate::prelude::function::EnumVariant;
 use crate::prelude::{Example, Parameter};
+use crate::value::Kind;
 use indexmap::IndexMap;
 use serde::Serialize;
 use std::path::Path;
@@ -126,23 +127,21 @@ pub fn build_function_doc(func: &dyn Function) -> FunctionDoc {
         .map(|param| {
             let Parameter {
                 keyword,
-                kind,
                 required,
                 description,
                 default,
                 enum_variants,
-                element_kind,
+                ..
             } = param;
 
             let name = keyword.trim().to_string();
             let description = description.trim().to_string();
             let default = default.map(pretty_value);
-            let r#type = kind_to_types(*kind);
-            let element_type = if *element_kind == kind::ANY {
-                Vec::new()
-            } else {
-                kind_to_types(*element_kind)
-            };
+            let r#type = kind_to_types(&param.kind_without_element_constraint());
+            let element_type = param
+                .array_element_kind()
+                .map(|kind| kind_to_types(&kind))
+                .unwrap_or_default();
             let r#enum = enum_variants
                 .unwrap_or_default()
                 .iter()
@@ -209,7 +208,7 @@ pub fn build_function_doc(func: &dyn Function) -> FunctionDoc {
         description: trim_str(func.description()),
         arguments,
         r#return: ReturnDoc {
-            types: kind_to_types(func.return_kind()),
+            types: kind_to_types(&kind_from_bits(func.return_kind())),
             rules: trim_slice(func.return_rules()),
         },
         internal_failure_reasons: trim_slice(func.internal_failure_reasons()),
@@ -219,43 +218,28 @@ pub fn build_function_doc(func: &dyn Function) -> FunctionDoc {
     }
 }
 
-fn kind_to_types(kind_bits: u16) -> Vec<String> {
-    // All type bits combined
-    if (kind_bits & kind::ANY) == kind::ANY {
+fn kind_to_types(kind: &Kind) -> Vec<String> {
+    assert!(!kind.is_never(), "kind mask has no recognized type bits");
+    if kind.is_any() {
         return vec!["any".to_string()];
     }
 
-    let mut types = Vec::new();
-
-    if (kind_bits & kind::BYTES) == kind::BYTES {
-        types.push("string".to_string());
-    }
-    if (kind_bits & kind::INTEGER) == kind::INTEGER {
-        types.push("integer".to_string());
-    }
-    if (kind_bits & kind::FLOAT) == kind::FLOAT {
-        types.push("float".to_string());
-    }
-    if (kind_bits & kind::BOOLEAN) == kind::BOOLEAN {
-        types.push("boolean".to_string());
-    }
-    if (kind_bits & kind::OBJECT) == kind::OBJECT {
-        types.push("object".to_string());
-    }
-    if (kind_bits & kind::ARRAY) == kind::ARRAY {
-        types.push("array".to_string());
-    }
-    if (kind_bits & kind::TIMESTAMP) == kind::TIMESTAMP {
-        types.push("timestamp".to_string());
-    }
-    if (kind_bits & kind::REGEX) == kind::REGEX {
-        types.push("regex".to_string());
-    }
-    if (kind_bits & kind::NULL) == kind::NULL {
-        types.push("null".to_string());
-    }
-
-    assert!(!types.is_empty(), "kind_bits {kind_bits} produced no types");
+    let types: Vec<_> = [
+        (kind.contains_bytes(), "string"),
+        (kind.contains_integer(), "integer"),
+        (kind.contains_float(), "float"),
+        (kind.contains_boolean(), "boolean"),
+        (kind.contains_object(), "object"),
+        (kind.contains_array(), "array"),
+        (kind.contains_timestamp(), "timestamp"),
+        (kind.contains_regex(), "regex"),
+        (kind.contains_null(), "null"),
+    ]
+    .into_iter()
+    .filter(|(present, _)| *present)
+    .map(|(_, name)| name.to_owned())
+    .collect();
+    assert!(!types.is_empty(), "kind {kind} has no documented types");
 
     types
 }
@@ -270,4 +254,15 @@ fn trim_str(s: &'static str) -> String {
 
 fn trim_slice(slice: &'static [&'static str]) -> Vec<String> {
     slice.iter().map(|s| s.trim().to_string()).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{kind_from_bits, kind_to_types};
+
+    #[test]
+    #[should_panic(expected = "kind mask has no recognized type bits")]
+    fn rejects_empty_type_mask() {
+        kind_to_types(&kind_from_bits(0));
+    }
 }
