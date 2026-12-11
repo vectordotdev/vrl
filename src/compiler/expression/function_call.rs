@@ -220,19 +220,21 @@ impl<'a> Builder<'a> {
         }
 
         // Check missing required arguments.
-        function
-            .parameters()
-            .iter()
-            .enumerate()
-            .filter(|(_, p)| p.required)
-            .filter(|(_, p)| !list.keywords().contains(&p.keyword))
-            .try_for_each(|(i, p)| -> Result<_, _> {
-                Err(FunctionCallError::MissingArgument {
-                    call_span,
-                    keyword: p.keyword,
-                    position: i,
+        if let Some((position, parameter)) =
+            function
+                .parameters()
+                .iter()
+                .enumerate()
+                .find(|(_, parameter)| {
+                    parameter.required && !list.arguments.contains_key(parameter.keyword)
                 })
-            })?;
+        {
+            return Err(FunctionCallError::MissingArgument {
+                call_span,
+                keyword: parameter.keyword,
+                position,
+            });
+        }
 
         // Check function closure validity.
         let closure = Self::check_closure(

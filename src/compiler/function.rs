@@ -607,7 +607,7 @@ impl ArgumentList {
             .map(|expr| match expr {
                 Expr::Container(Container {
                     variant: Variant::Object(object),
-                }) => Ok((*object).clone()),
+                }) => Ok(object.into_inner()),
                 expr => Err(Error::UnexpectedExpression {
                     keyword,
                     expected: "object",
@@ -629,7 +629,7 @@ impl ArgumentList {
             .map(|expr| match expr {
                 Expr::Container(Container {
                     variant: Variant::Array(array),
-                }) => Ok((*array).clone()),
+                }) => Ok(array.into_inner()),
                 expr => Err(Error::UnexpectedExpression {
                     keyword,
                     expected: "array",
@@ -652,10 +652,6 @@ impl ArgumentList {
         self.optional_closure()
             .cloned()
             .ok_or(Error::ExpectedFunctionClosure)
-    }
-
-    pub(crate) fn keywords(&self) -> Vec<&'static str> {
-        self.arguments.keys().copied().collect::<Vec<_>>()
     }
 
     pub(crate) fn insert(&mut self, k: &'static str, v: Expr) {
