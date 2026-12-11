@@ -219,6 +219,7 @@ pub fn build_function_doc(func: &dyn Function) -> FunctionDoc {
 }
 
 fn kind_to_types(kind: &Kind) -> Vec<String> {
+    assert!(!kind.is_never(), "kind mask has no recognized type bits");
     if kind.is_any() {
         return vec!["any".to_string()];
     }
@@ -253,4 +254,15 @@ fn trim_str(s: &'static str) -> String {
 
 fn trim_slice(slice: &'static [&'static str]) -> Vec<String> {
     slice.iter().map(|s| s.trim().to_string()).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{kind_from_bits, kind_to_types};
+
+    #[test]
+    #[should_panic(expected = "kind mask has no recognized type bits")]
+    fn rejects_empty_type_mask() {
+        kind_to_types(&kind_from_bits(0));
+    }
 }
