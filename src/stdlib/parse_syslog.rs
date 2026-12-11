@@ -95,7 +95,7 @@ impl Function for ParseSyslog {
     ) -> Compiled {
         let value = arguments.required("value");
 
-        Ok(ParseSyslogFn { value }.as_expr())
+        Ok(ParseSyslogFn { value }.into())
     }
 }
 

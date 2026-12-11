@@ -98,7 +98,7 @@ for a fully formed log message sample.",
         let condition = arguments.required("condition");
         let message = arguments.optional("message");
 
-        Ok(AssertFn { condition, message }.as_expr())
+        Ok(AssertFn { condition, message }.into())
     }
 }
 

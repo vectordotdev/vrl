@@ -65,7 +65,7 @@ impl Function for IsInteger {
     ) -> Compiled {
         let value = arguments.required("value");
 
-        Ok(IsIntegerFn { value }.as_expr())
+        Ok(IsIntegerFn { value }.into())
     }
 }
 

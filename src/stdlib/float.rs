@@ -80,7 +80,7 @@ impl Function for Float {
     ) -> Compiled {
         let value = arguments.required("value");
 
-        Ok(FloatFn { value }.as_expr())
+        Ok(FloatFn { value }.into())
     }
 }
 

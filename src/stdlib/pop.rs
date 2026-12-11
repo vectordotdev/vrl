@@ -55,7 +55,7 @@ impl Function for Pop {
     ) -> Compiled {
         let value = arguments.required("value");
 
-        Ok(PopFn { value }.as_expr())
+        Ok(PopFn { value }.into())
     }
 }
 

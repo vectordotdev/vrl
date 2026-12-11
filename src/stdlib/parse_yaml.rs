@@ -140,7 +140,7 @@ impl Function for ParseYaml {
     ) -> Compiled {
         let value = arguments.required("value");
 
-        Ok(ParseYamlFn { value }.as_expr())
+        Ok(ParseYamlFn { value }.into())
     }
 }
 

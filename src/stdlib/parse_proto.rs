@@ -112,7 +112,7 @@ Must be a literal string.",
         let descriptor =
             get_message_descriptor(path, &message_type_str).expect("message type not found");
 
-        Ok(ParseProtoFn { descriptor, value }.as_expr())
+        Ok(ParseProtoFn { descriptor, value }.into())
     }
 }
 

@@ -53,7 +53,7 @@ impl Function for Abs {
     ) -> Compiled {
         let value = arguments.required("value");
 
-        Ok(AbsFn { value }.as_expr())
+        Ok(AbsFn { value }.into())
     }
 
     fn examples(&self) -> &'static [Example] {

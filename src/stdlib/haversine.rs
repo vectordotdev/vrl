@@ -146,7 +146,7 @@ impl Function for Haversine {
             longitude2,
             measurement_unit,
         }
-        .as_expr())
+        .into())
     }
 
     fn examples(&self) -> &'static [Example] {

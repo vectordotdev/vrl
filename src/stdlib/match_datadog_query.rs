@@ -86,7 +86,7 @@ impl Function for MatchDatadogQuery {
             }) as Box<dyn DiagnosticMessage>
         })?;
 
-        Ok(MatchDatadogQueryFn { value, filter }.as_expr())
+        Ok(MatchDatadogQueryFn { value, filter }.into())
     }
 
     fn parameters(&self) -> &'static [Parameter] {

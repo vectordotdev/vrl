@@ -36,12 +36,11 @@ pub trait FunctionExpression: Send + Sync + fmt::Debug + DynClone + Clone + 'sta
     fn as_value(&self) -> Option<Value> {
         None
     }
+}
 
-    /// Converts this function to a normal `Expression`.
-    fn as_expr(&self) -> Box<dyn Expression> {
-        Box::new(FunctionExpressionAdapter {
-            inner: self.clone(),
-        })
+impl<T: FunctionExpression> From<T> for Box<dyn Expression> {
+    fn from(function: T) -> Self {
+        Box::new(FunctionExpressionAdapter { inner: function })
     }
 }
 
@@ -62,5 +61,45 @@ impl<T: FunctionExpression + Debug + Clone> Expression for FunctionExpressionAda
     fn type_info(&self, state: &TypeState) -> TypeInfo {
         let result = self.inner.type_def(state);
         TypeInfo::new(state, result)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+
+    use super::*;
+
+    #[derive(Debug)]
+    struct CountClones(Arc<AtomicUsize>);
+
+    impl Clone for CountClones {
+        fn clone(&self) -> Self {
+            self.0.fetch_add(1, Ordering::Relaxed);
+            Self(Arc::clone(&self.0))
+        }
+    }
+
+    impl FunctionExpression for CountClones {
+        fn resolve(&self, _ctx: &mut Context) -> Resolved {
+            Ok(Value::Null)
+        }
+
+        fn type_def(&self, _state: &TypeState) -> TypeDef {
+            TypeDef::null()
+        }
+    }
+
+    #[test]
+    fn conversion_only_clones_on_request() {
+        let clones = Arc::new(AtomicUsize::new(0));
+        let expr: Box<dyn Expression> = CountClones(Arc::clone(&clones)).into();
+        assert_eq!(clones.load(Ordering::Relaxed), 0);
+
+        let _cloned_expr = dyn_clone::clone_box(expr.as_ref());
+        assert_eq!(clones.load(Ordering::Relaxed), 1);
     }
 }

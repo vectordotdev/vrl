@@ -53,7 +53,7 @@ impl Function for DecodeGzip {
     ) -> Compiled {
         let value = arguments.required("value");
 
-        Ok(DecodeGzipFn { value }.as_expr())
+        Ok(DecodeGzipFn { value }.into())
     }
 
     fn parameters(&self) -> &'static [Parameter] {

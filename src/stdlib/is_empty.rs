@@ -98,7 +98,7 @@ impl Function for IsEmpty {
     ) -> Compiled {
         let value = arguments.required("value");
 
-        Ok(IsEmptyFn { value }.as_expr())
+        Ok(IsEmptyFn { value }.into())
     }
 }
 

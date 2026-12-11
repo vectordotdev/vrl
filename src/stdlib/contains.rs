@@ -64,7 +64,7 @@ impl Function for Contains {
             substring,
             case_sensitive,
         }
-        .as_expr())
+        .into())
     }
 
     fn examples(&self) -> &'static [Example] {

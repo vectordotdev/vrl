@@ -90,7 +90,7 @@ impl Function for DecodeBase64 {
         let value = arguments.required("value");
         let charset = arguments.optional("charset");
 
-        Ok(DecodeBase64Fn { value, charset }.as_expr())
+        Ok(DecodeBase64Fn { value, charset }.into())
     }
 
     fn examples(&self) -> &'static [Example] {

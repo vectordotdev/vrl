@@ -306,7 +306,7 @@ A new IV should be generated for every message. You can use `random_bytes` to ge
             key,
             iv,
         }
-        .as_expr())
+        .into())
     }
 }
 

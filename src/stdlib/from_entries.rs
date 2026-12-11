@@ -87,7 +87,7 @@ impl Function for FromEntries {
         arguments: ArgumentList,
     ) -> Compiled {
         let value = arguments.required("value");
-        Ok(FromEntriesFn { value }.as_expr())
+        Ok(FromEntriesFn { value }.into())
     }
 }
 

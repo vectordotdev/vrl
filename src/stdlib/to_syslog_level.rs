@@ -77,7 +77,7 @@ impl Function for ToSyslogLevel {
     ) -> Compiled {
         let value = arguments.required("value");
 
-        Ok(ToSyslogLevelFn { value }.as_expr())
+        Ok(ToSyslogLevelFn { value }.into())
     }
 }
 

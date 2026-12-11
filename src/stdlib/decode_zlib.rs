@@ -53,7 +53,7 @@ impl Function for DecodeZlib {
     ) -> Compiled {
         let value = arguments.required("value");
 
-        Ok(DecodeZlibFn { value }.as_expr())
+        Ok(DecodeZlibFn { value }.into())
     }
 
     fn parameters(&self) -> &'static [Parameter] {

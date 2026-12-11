@@ -112,7 +112,7 @@ impl Function for Chunks {
             }
         }
 
-        Ok(ChunksFn { value, chunk_size }.as_expr())
+        Ok(ChunksFn { value, chunk_size }.into())
     }
 }
 

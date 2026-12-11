@@ -141,7 +141,7 @@ impl Function for ToInt {
     ) -> Compiled {
         let value = arguments.required("value");
 
-        Ok(ToIntFn { value }.as_expr())
+        Ok(ToIntFn { value }.into())
     }
 }
 

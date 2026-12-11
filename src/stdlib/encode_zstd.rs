@@ -67,7 +67,7 @@ impl Function for EncodeZstd {
             value,
             compression_level,
         }
-        .as_expr())
+        .into())
     }
 
     fn parameters(&self) -> &'static [Parameter] {

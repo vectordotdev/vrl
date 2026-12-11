@@ -115,7 +115,7 @@ fields are also objects.",
             None => DeepMode::Const(false),
         };
 
-        Ok(MergeFn { to, from, deep }.as_expr())
+        Ok(MergeFn { to, from, deep }.into())
     }
 }
 

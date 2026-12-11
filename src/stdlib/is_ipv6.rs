@@ -70,7 +70,7 @@ impl Function for IsIpv6 {
     ) -> Compiled {
         let value = arguments.required("value");
 
-        Ok(IsIpv6Fn { value }.as_expr())
+        Ok(IsIpv6Fn { value }.into())
     }
 }
 

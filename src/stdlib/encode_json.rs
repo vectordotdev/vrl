@@ -60,7 +60,7 @@ impl Function for EncodeJson {
         let value = arguments.required("value");
         let pretty = arguments.optional("pretty");
 
-        Ok(EncodeJsonFn { value, pretty }.as_expr())
+        Ok(EncodeJsonFn { value, pretty }.into())
     }
 
     fn examples(&self) -> &'static [Example] {

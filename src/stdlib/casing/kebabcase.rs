@@ -53,7 +53,7 @@ impl Function for Kebabcase {
             value,
             original_case,
         }
-        .as_expr())
+        .into())
     }
 
     fn examples(&self) -> &'static [Example] {

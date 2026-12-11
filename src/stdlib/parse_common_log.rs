@@ -76,7 +76,7 @@ impl Function for ParseCommonLog {
             value,
             timestamp_format,
         }
-        .as_expr())
+        .into())
     }
 
     fn examples(&self) -> &'static [Example] {

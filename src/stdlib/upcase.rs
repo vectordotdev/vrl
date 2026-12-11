@@ -49,7 +49,7 @@ impl Function for Upcase {
     ) -> Compiled {
         let value = arguments.required("value");
 
-        Ok(UpcaseFn { value }.as_expr())
+        Ok(UpcaseFn { value }.into())
     }
 }
 

@@ -110,7 +110,7 @@ impl Function for Length {
     ) -> Compiled {
         let value = arguments.required("value");
 
-        Ok(LengthFn { value }.as_expr())
+        Ok(LengthFn { value }.into())
     }
 }
 
