@@ -57,7 +57,9 @@ fn unnest_owned(mut root: Value, path: &OwnedValuePath) -> Resolved {
         return Ok(Value::Array(Vec::new()));
     }
     if path.segments.is_empty() {
-        return Ok(root);
+        let mut values = root.try_array()?;
+        trim_unnest_buffer(&mut values);
+        return Ok(Value::Array(values));
     }
 
     let has_index = path
@@ -83,6 +85,8 @@ fn unnest_owned(mut root: Value, path: &OwnedValuePath) -> Resolved {
                 .into());
             }
         };
+
+        trim_unnest_buffer(&mut values);
 
         // Use the extracted array's slots to hold the output events.
         let Some((last, rest)) = values.split_last_mut() else {
@@ -112,6 +116,7 @@ fn unnest_owned(mut root: Value, path: &OwnedValuePath) -> Resolved {
             expected: Kind::array(Collection::any()),
         })?
         .try_array()?;
+    trim_unnest_buffer(&mut values);
 
     let Some((last, rest)) = values.split_last_mut() else {
         return Ok(Value::Array(values));
@@ -127,6 +132,14 @@ fn unnest_owned(mut root: Value, path: &OwnedValuePath) -> Resolved {
     *last = root;
 
     Ok(Value::Array(values))
+}
+
+fn trim_unnest_buffer(values: &mut Vec<Value>) {
+    // An owned array can carry a large allocation after compaction.
+    // Keep buffers close to the output size and trim larger ones before expanding.
+    if values.capacity() > values.len().saturating_mul(2) {
+        values.shrink_to_fit();
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -804,7 +817,10 @@ mod tests {
 
     #[test]
     fn unnest_owned_reuses_array_buffer() {
+        let mut root_values = Vec::with_capacity(4);
+        root_values.extend([Value::Integer(1), Value::Integer(2)]);
         let cases = [
+            (".", Value::Array(root_values), value!([1, 2])),
             (
                 ".events",
                 value!({"events": [1, 2]}),
@@ -815,11 +831,56 @@ mod tests {
 
         for (path, input, expected) in cases {
             let path = parse_value_path(path).unwrap();
-            let input_buffer = input.get(&path).unwrap().as_array_unwrap().as_ptr();
+            let Value::Array(values) = input.get(&path).unwrap() else {
+                panic!("expected an array at {path}");
+            };
+            let (buffer, capacity) = (values.as_ptr(), values.capacity());
             let output = unnest_owned(input, &path).unwrap();
 
-            assert_eq!(output.as_array_unwrap().as_ptr(), input_buffer, "{path}");
             assert_eq!(output, expected, "{path}");
+            let Value::Array(values) = output else {
+                panic!("expected an array result for {path}");
+            };
+            assert_eq!(values.as_ptr(), buffer, "{path}");
+            assert_eq!(values.capacity(), capacity, "{path}");
+        }
+    }
+
+    #[test]
+    fn unnest_owned_bounds_retained_capacity() {
+        fn oversized_array() -> Value {
+            let mut values = Vec::with_capacity(4096);
+            values.push(Value::Integer(1));
+            Value::Array(values)
+        }
+
+        let cases = [
+            (".", oversized_array(), value!([1])),
+            (
+                ".events",
+                Value::Object(ObjectMap::from([("events".into(), oversized_array())])),
+                value!([{"events": 1}]),
+            ),
+            (
+                ".[0]",
+                Value::Array(vec![oversized_array(), Value::Integer(0)]),
+                value!([[1]]),
+            ),
+        ];
+
+        for (path, input, expected) in cases {
+            let path = parse_value_path(path).unwrap();
+            let output = unnest_owned(input, &path).unwrap();
+            assert_eq!(output, expected, "{path}");
+            let Value::Array(values) = output else {
+                panic!("expected an array result for {path}");
+            };
+            assert!(
+                values.capacity() <= values.len() * 2,
+                "{path} retained capacity {} for {} values",
+                values.capacity(),
+                values.len(),
+            );
         }
     }
 }
