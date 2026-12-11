@@ -378,13 +378,16 @@ impl Parameter {
         kind_from_bits(self.kind)
     }
 
-    #[allow(arithmetic_overflow)]
+    pub(crate) fn array_element_kind(&self) -> Option<Kind> {
+        self.has_element_kind_constraint()
+            .then(|| kind_from_bits(self.element_kind))
+    }
+
     #[must_use]
     pub fn kind(&self) -> Kind {
         let mut kind = self.kind_without_element_constraint();
 
-        if (self.kind & kind::ARRAY) == kind::ARRAY && self.element_kind != kind::ANY {
-            let element = kind_from_bits(self.element_kind);
+        if let Some(element) = self.array_element_kind() {
             kind.add_array(Collection::from_unknown(element));
         }
 
@@ -393,7 +396,7 @@ impl Parameter {
 }
 
 #[allow(arithmetic_overflow)]
-fn kind_from_bits(n: u16) -> Kind {
+pub(crate) fn kind_from_bits(n: u16) -> Kind {
     let mut kind = Kind::never();
 
     if (n & kind::BYTES) == kind::BYTES {
