@@ -36,10 +36,11 @@ pub trait FunctionExpression: Send + Sync + fmt::Debug + DynClone + Clone + 'sta
     fn as_value(&self) -> Option<Value> {
         None
     }
+}
 
-    /// Moves this function into an `Expression`.
-    fn into_expr(self) -> Box<dyn Expression> {
-        Box::new(FunctionExpressionAdapter { inner: self })
+impl<T: FunctionExpression> From<T> for Box<dyn Expression> {
+    fn from(function: T) -> Self {
+        Box::new(FunctionExpressionAdapter { inner: function })
     }
 }
 
@@ -93,9 +94,9 @@ mod tests {
     }
 
     #[test]
-    fn into_expr_only_clones_on_request() {
+    fn conversion_only_clones_on_request() {
         let clones = Arc::new(AtomicUsize::new(0));
-        let expr = CountClones(Arc::clone(&clones)).into_expr();
+        let expr: Box<dyn Expression> = CountClones(Arc::clone(&clones)).into();
         assert_eq!(clones.load(Ordering::Relaxed), 0);
 
         let _cloned_expr = dyn_clone::clone_box(expr.as_ref());

@@ -160,9 +160,9 @@ impl Function for IsJson {
                 let variant = raw_variant
                     .try_bytes()
                     .map_err(|e| Box::new(e) as Box<dyn DiagnosticMessage>)?;
-                Ok(IsJsonVariantsFn { value, variant }.into_expr())
+                Ok(IsJsonVariantsFn { value, variant }.into())
             }
-            None => Ok(IsJsonFn { value }.into_expr()),
+            None => Ok(IsJsonFn { value }.into()),
         }
     }
 }

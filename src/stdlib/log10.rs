@@ -60,7 +60,7 @@ impl Function for Log10 {
     ) -> Compiled {
         let value = arguments.required("value");
 
-        Ok(Log10Fn { value }.into_expr())
+        Ok(Log10Fn { value }.into())
     }
 
     fn examples(&self) -> &'static [Example] {

@@ -58,7 +58,7 @@ impl Function for ScreamingSnakecase {
             value,
             original_case,
         }
-        .into_expr())
+        .into())
     }
 
     fn examples(&self) -> &'static [Example] {

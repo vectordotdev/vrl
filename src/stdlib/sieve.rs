@@ -123,7 +123,7 @@ impl Function for Sieve {
             replace_single,
             replace_repeated,
         }
-        .into_expr())
+        .into())
     }
 }
 

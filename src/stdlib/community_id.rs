@@ -194,7 +194,7 @@ impl Function for CommunityID {
             dst_port,
             seed,
         }
-        .into_expr())
+        .into())
     }
 }
 

@@ -97,7 +97,7 @@ impl Function for ParseUrl {
             value,
             default_known_ports,
         }
-        .into_expr())
+        .into())
     }
 }
 

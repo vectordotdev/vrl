@@ -136,7 +136,7 @@ impl Function for ParseDdtags {
         let value = arguments.required("value");
         let multivalue = arguments.optional("multivalue");
 
-        Ok(ParseDdtagsFn { value, multivalue }.into_expr())
+        Ok(ParseDdtagsFn { value, multivalue }.into())
     }
 }
 

@@ -138,7 +138,7 @@ impl Function for ForEach {
         let value = arguments.required("value");
         let closure = arguments.required_closure()?;
 
-        Ok(ForEachFn { value, closure }.into_expr())
+        Ok(ForEachFn { value, closure }.into())
     }
 
     fn closure(&self) -> Option<closure::Definition> {

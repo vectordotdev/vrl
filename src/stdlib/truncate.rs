@@ -103,7 +103,7 @@ impl Function for Truncate {
             limit,
             suffix,
         }
-        .into_expr())
+        .into())
     }
 }
 

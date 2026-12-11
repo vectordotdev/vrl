@@ -86,7 +86,7 @@ impl Function for IpPton {
     ) -> Compiled {
         let value = arguments.required("value");
 
-        Ok(IpPtonFn { value }.into_expr())
+        Ok(IpPtonFn { value }.into())
     }
 }
 

@@ -63,7 +63,7 @@ impl Function for IpAton {
     ) -> Compiled {
         let value = arguments.required("value");
 
-        Ok(IpAtonFn { value }.into_expr())
+        Ok(IpAtonFn { value }.into())
     }
 }
 

@@ -81,7 +81,7 @@ impl Function for EncodeZlib {
             value,
             compression_level,
         }
-        .into_expr())
+        .into())
     }
 
     fn parameters(&self) -> &'static [Parameter] {

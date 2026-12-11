@@ -115,7 +115,7 @@ impl Function for Log {
             level,
             rate_limit_secs,
         }
-        .into_expr())
+        .into())
     }
 
     #[cfg(target_arch = "wasm32")]
@@ -125,10 +125,7 @@ impl Function for Log {
         ctx: &mut FunctionCompileContext,
         _arguments: ArgumentList,
     ) -> Compiled {
-        Ok(
-            super::WasmUnsupportedFunction::new(ctx.span(), TypeDef::null().infallible())
-                .into_expr(),
-        )
+        Ok(super::WasmUnsupportedFunction::new(ctx.span(), TypeDef::null().infallible()).into())
     }
 }
 

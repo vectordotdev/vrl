@@ -118,7 +118,7 @@ impl Function for Xxhash {
         let value = arguments.required("value");
         let variant = arguments.optional("variant");
 
-        Ok(XxhashFn { value, variant }.into_expr())
+        Ok(XxhashFn { value, variant }.into())
     }
 }
 

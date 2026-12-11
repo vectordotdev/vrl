@@ -63,7 +63,7 @@ impl Function for Sha1 {
                 sha1_hex(&bytes),
             )))
         } else {
-            Ok(Sha1Fn { value }.into_expr())
+            Ok(Sha1Fn { value }.into())
         }
     }
 }

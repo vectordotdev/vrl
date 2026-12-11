@@ -74,7 +74,7 @@ impl Function for Ceil {
         let value = arguments.required("value");
         let precision = arguments.optional("precision");
 
-        Ok(CeilFn { value, precision }.into_expr())
+        Ok(CeilFn { value, precision }.into())
     }
 
     fn examples(&self) -> &'static [Example] {

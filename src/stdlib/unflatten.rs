@@ -245,7 +245,7 @@ impl Function for Unflatten {
             separator,
             recursive,
         }
-        .into_expr())
+        .into())
     }
 }
 

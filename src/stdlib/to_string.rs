@@ -126,7 +126,7 @@ impl Function for ToString {
     ) -> Compiled {
         let value = arguments.required("value");
 
-        Ok(ToStringFn { value }.into_expr())
+        Ok(ToStringFn { value }.into())
     }
 }
 

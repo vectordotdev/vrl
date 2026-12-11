@@ -91,7 +91,7 @@ impl Function for ToSyslogFacilityCode {
     ) -> Compiled {
         let value = arguments.required("value");
 
-        Ok(ToSyslogFacilityCodeFn { value }.into_expr())
+        Ok(ToSyslogFacilityCodeFn { value }.into())
     }
 }
 

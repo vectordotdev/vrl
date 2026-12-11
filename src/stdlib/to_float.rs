@@ -149,7 +149,7 @@ impl Function for ToFloat {
     ) -> Compiled {
         let value = arguments.required("value");
 
-        Ok(ToFloatFn { value }.into_expr())
+        Ok(ToFloatFn { value }.into())
     }
 }
 

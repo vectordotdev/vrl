@@ -151,7 +151,7 @@ impl Function for ParseEtld {
             plus_parts,
             psl,
         }
-        .into_expr())
+        .into())
     }
 }
 

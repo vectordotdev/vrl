@@ -60,7 +60,7 @@ impl Function for ParseRubyHash {
         arguments: ArgumentList,
     ) -> Compiled {
         let value = arguments.required("value");
-        Ok(ParseRubyHashFn { value }.into_expr())
+        Ok(ParseRubyHashFn { value }.into())
     }
 
     fn parameters(&self) -> &'static [Parameter] {

@@ -184,7 +184,7 @@ impl Function for ValidateJsonSchema {
             schema_path: PathBuf::from(schema_file_path),
             ignore_unknown_formats,
         }
-        .into_expr())
+        .into())
     }
 
     #[cfg(target_arch = "wasm32")]
@@ -194,7 +194,7 @@ impl Function for ValidateJsonSchema {
         ctx: &mut FunctionCompileContext,
         _arguments: ArgumentList,
     ) -> Compiled {
-        Ok(super::WasmUnsupportedFunction::new(ctx.span(), TypeDef::bytes().fallible()).into_expr())
+        Ok(super::WasmUnsupportedFunction::new(ctx.span(), TypeDef::bytes().fallible()).into())
     }
 }
 

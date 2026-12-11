@@ -153,7 +153,7 @@ impl Function for Hmac {
             key,
             algorithm,
         }
-        .into_expr())
+        .into())
     }
 }
 

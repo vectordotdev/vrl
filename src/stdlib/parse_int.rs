@@ -115,7 +115,7 @@ and 10 otherwise.",
         let value = arguments.required("value");
         let base = arguments.optional("base");
 
-        Ok(ParseIntFn { value, base }.into_expr())
+        Ok(ParseIntFn { value, base }.into())
     }
 }
 

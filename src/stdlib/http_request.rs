@@ -518,7 +518,7 @@ impl Function for HttpRequest {
             client_or_proxies,
             redact_headers,
         }
-        .into_expr())
+        .into())
     }
 
     #[cfg(target_arch = "wasm32")]
@@ -533,7 +533,7 @@ impl Function for HttpRequest {
                 ctx.span(),
                 TypeDef::bytes().fallible(),
             )
-            .into_expr(),
+            .into(),
         )
     }
 }

@@ -79,7 +79,7 @@ impl Function for MatchAny {
 
         let regex_set = RegexSet::new(re_strings).expect("regex were already valid");
 
-        Ok(MatchAnyFn { value, regex_set }.into_expr())
+        Ok(MatchAnyFn { value, regex_set }.into())
     }
 }
 

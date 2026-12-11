@@ -163,7 +163,7 @@ impl Function for ParseNginxLog {
             format,
             timestamp_format,
         }
-        .into_expr())
+        .into())
     }
 
     fn examples(&self) -> &'static [Example] {

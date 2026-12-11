@@ -110,7 +110,7 @@ impl Function for ParseRegex {
             pattern,
             numeric_groups,
         }
-        .into_expr())
+        .into())
     }
 
     fn examples(&self) -> &'static [Example] {

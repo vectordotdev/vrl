@@ -162,7 +162,7 @@ impl Function for Remove {
             path,
             compact,
         }
-        .into_expr())
+        .into())
     }
 }
 

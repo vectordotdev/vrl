@@ -36,7 +36,7 @@ impl Function for Now {
         _ctx: &mut FunctionCompileContext,
         _: ArgumentList,
     ) -> Compiled {
-        Ok(NowFn.into_expr())
+        Ok(NowFn.into())
     }
 }
 

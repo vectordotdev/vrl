@@ -52,7 +52,7 @@ impl Function for DecodeSnappy {
     ) -> Compiled {
         let value = arguments.required("value");
 
-        Ok(DecodeSnappyFn { value }.into_expr())
+        Ok(DecodeSnappyFn { value }.into())
     }
 
     fn parameters(&self) -> &'static [Parameter] {

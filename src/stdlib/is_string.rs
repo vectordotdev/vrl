@@ -70,7 +70,7 @@ impl Function for IsString {
     ) -> Compiled {
         let value = arguments.required("value");
 
-        Ok(IsStringFn { value }.into_expr())
+        Ok(IsStringFn { value }.into())
     }
 }
 

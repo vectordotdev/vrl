@@ -62,7 +62,7 @@ impl Function for Push {
         let value = arguments.required("value");
         let item = arguments.required("item");
 
-        Ok(PushFn { value, item }.into_expr())
+        Ok(PushFn { value, item }.into())
     }
 }
 

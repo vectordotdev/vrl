@@ -146,7 +146,7 @@ impl Function for Replace {
             with,
             count,
         }
-        .into_expr())
+        .into())
     }
 }
 

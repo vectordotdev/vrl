@@ -236,7 +236,7 @@ impl Function for ReplaceWith {
             count,
             closure,
         }
-        .into_expr())
+        .into())
     }
 
     fn closure(&self) -> Option<closure::Definition> {

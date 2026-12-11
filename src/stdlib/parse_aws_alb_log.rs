@@ -162,7 +162,7 @@ impl Function for ParseAwsAlbLog {
         let value = arguments.required("value");
         let strict_mode = arguments.optional("strict_mode");
 
-        Ok(ParseAwsAlbLogFn::new(value, strict_mode).into_expr())
+        Ok(ParseAwsAlbLogFn::new(value, strict_mode).into())
     }
 
     fn parameters(&self) -> &'static [Parameter] {

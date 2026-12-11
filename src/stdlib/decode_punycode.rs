@@ -51,7 +51,7 @@ impl Function for DecodePunycode {
         let value = arguments.required("value");
         let validate = arguments.optional("validate");
 
-        Ok(DecodePunycodeFn { value, validate }.into_expr())
+        Ok(DecodePunycodeFn { value, validate }.into())
     }
 
     fn examples(&self) -> &'static [Example] {

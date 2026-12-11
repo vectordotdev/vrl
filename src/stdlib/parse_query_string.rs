@@ -67,7 +67,7 @@ impl Function for ParseQueryString {
         arguments: ArgumentList,
     ) -> Compiled {
         let value = arguments.required("value");
-        Ok(ParseQueryStringFn { value }.into_expr())
+        Ok(ParseQueryStringFn { value }.into())
     }
 
     fn parameters(&self) -> &'static [Parameter] {

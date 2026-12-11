@@ -136,7 +136,7 @@ impl Function for ParseKlog {
     ) -> Compiled {
         let value = arguments.required("value");
 
-        Ok(ParseKlogFn { value }.into_expr())
+        Ok(ParseKlogFn { value }.into())
     }
 
     fn parameters(&self) -> &'static [Parameter] {

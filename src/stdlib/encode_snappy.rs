@@ -52,7 +52,7 @@ impl Function for EncodeSnappy {
     ) -> Compiled {
         let value = arguments.required("value");
 
-        Ok(EncodeSnappyFn { value }.into_expr())
+        Ok(EncodeSnappyFn { value }.into())
     }
 
     fn parameters(&self) -> &'static [Parameter] {

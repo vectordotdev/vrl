@@ -65,7 +65,7 @@ impl Function for UuidFromFriendlyId {
         arguments: ArgumentList,
     ) -> Compiled {
         let value = arguments.required("value");
-        Ok(UuidFromFriendlyIdFn { value }.into_expr())
+        Ok(UuidFromFriendlyIdFn { value }.into())
     }
 }
 

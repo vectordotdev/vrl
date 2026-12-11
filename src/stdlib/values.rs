@@ -61,7 +61,7 @@ impl Function for Values {
         arguments: ArgumentList,
     ) -> Compiled {
         let value = arguments.required("value");
-        Ok(ValuesFn { value }.into_expr())
+        Ok(ValuesFn { value }.into())
     }
 }
 

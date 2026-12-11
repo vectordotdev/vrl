@@ -131,7 +131,7 @@ impl Function for Set {
         let path = arguments.required("path");
         let data = arguments.required("data");
 
-        Ok(SetFn { value, path, data }.into_expr())
+        Ok(SetFn { value, path, data }.into())
     }
 }
 

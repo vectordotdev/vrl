@@ -64,7 +64,7 @@ impl Function for Md5 {
             )));
         }
 
-        Ok(Md5Fn { value }.into_expr())
+        Ok(Md5Fn { value }.into())
     }
 }
 

@@ -254,7 +254,7 @@ impl Function for ParseKeyValue {
             whitespace,
             standalone_key,
         }
-        .into_expr())
+        .into())
     }
 }
 

@@ -88,7 +88,7 @@ impl Function for ReverseDns {
     ) -> Compiled {
         let value = arguments.required("value");
 
-        Ok(ReverseDnsFn { value }.into_expr())
+        Ok(ReverseDnsFn { value }.into())
     }
 
     #[cfg(target_arch = "wasm32")]
@@ -98,7 +98,7 @@ impl Function for ReverseDns {
         ctx: &mut FunctionCompileContext,
         _arguments: ArgumentList,
     ) -> Compiled {
-        Ok(super::WasmUnsupportedFunction::new(ctx.span(), TypeDef::bytes().fallible()).into_expr())
+        Ok(super::WasmUnsupportedFunction::new(ctx.span(), TypeDef::bytes().fallible()).into())
     }
 }
 

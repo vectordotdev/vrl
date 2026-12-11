@@ -162,7 +162,7 @@ impl Function for IpCidrContains {
 
         let value = arguments.required("value");
 
-        Ok(IpCidrContainsFn { cidr, value }.into_expr())
+        Ok(IpCidrContainsFn { cidr, value }.into())
     }
 }
 

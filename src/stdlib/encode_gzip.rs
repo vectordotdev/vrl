@@ -80,7 +80,7 @@ impl Function for EncodeGzip {
             value,
             compression_level,
         }
-        .into_expr())
+        .into())
     }
 
     fn parameters(&self) -> &'static [Parameter] {

@@ -68,7 +68,7 @@ impl Function for Mod {
         let modulus = arguments.required("modulus");
         // TODO: return a compile-time error if modulus is 0
 
-        Ok(ModFn { value, modulus }.into_expr())
+        Ok(ModFn { value, modulus }.into())
     }
 }
 

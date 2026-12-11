@@ -52,7 +52,7 @@ impl Function for SplitPath {
     ) -> Compiled {
         let value = arguments.required("value");
 
-        Ok(SplitPathFn { value }.into_expr())
+        Ok(SplitPathFn { value }.into())
     }
 
     fn examples(&self) -> &'static [Example] {

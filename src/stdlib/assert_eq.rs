@@ -109,7 +109,7 @@ below for a fully formed log message sample.",
             right,
             message,
         }
-        .into_expr())
+        .into())
     }
 }
 

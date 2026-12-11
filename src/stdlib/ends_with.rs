@@ -64,7 +64,7 @@ impl Function for EndsWith {
             substring,
             case_sensitive,
         }
-        .into_expr())
+        .into())
     }
 
     fn examples(&self) -> &'static [Example] {

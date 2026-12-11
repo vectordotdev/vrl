@@ -1449,7 +1449,7 @@ mod tests {
             _ctx: &mut FunctionCompileContext,
             _arguments: ArgumentList,
         ) -> crate::compiler::function::Compiled {
-            Ok(Fn.into_expr())
+            Ok(Fn.into())
         }
     }
 

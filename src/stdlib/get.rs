@@ -137,7 +137,7 @@ impl Function for Get {
         let value = arguments.required("value");
         let path = arguments.required("path");
 
-        Ok(GetFn { value, path }.into_expr())
+        Ok(GetFn { value, path }.into())
     }
 }
 

@@ -79,9 +79,9 @@ impl Function for Match {
                     Box::new(ExpressionError::from(e.to_string())) as Box<dyn DiagnosticMessage>
                 })?;
 
-                Ok(MatchStaticFn { value, pattern }.into_expr())
+                Ok(MatchStaticFn { value, pattern }.into())
             }
-            None => Ok(MatchFn { value, pattern }.into_expr()),
+            None => Ok(MatchFn { value, pattern }.into()),
         }
     }
 }

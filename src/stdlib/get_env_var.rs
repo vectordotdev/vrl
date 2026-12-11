@@ -60,7 +60,7 @@ impl Function for GetEnvVar {
     ) -> Compiled {
         let name = arguments.required("name");
 
-        Ok(GetEnvVarFn { name }.into_expr())
+        Ok(GetEnvVarFn { name }.into())
     }
 }
 

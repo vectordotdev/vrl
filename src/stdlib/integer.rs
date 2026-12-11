@@ -80,7 +80,7 @@ impl Function for Integer {
     ) -> Compiled {
         let value = arguments.required("value");
 
-        Ok(IntegerFn { value }.into_expr())
+        Ok(IntegerFn { value }.into())
     }
 }
 

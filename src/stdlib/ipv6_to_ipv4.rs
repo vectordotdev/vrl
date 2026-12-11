@@ -76,7 +76,7 @@ compatible, otherwise an error is thrown.",
         arguments: ArgumentList,
     ) -> Compiled {
         let value = arguments.required("value");
-        Ok(Ipv6ToIpV4Fn { value }.into_expr())
+        Ok(Ipv6ToIpV4Fn { value }.into())
     }
 }
 

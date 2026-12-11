@@ -64,7 +64,7 @@ impl Function for GetTimezoneName {
         _ctx: &mut FunctionCompileContext,
         _: ArgumentList,
     ) -> Compiled {
-        Ok(GetTimezoneNameFn.into_expr())
+        Ok(GetTimezoneNameFn.into())
     }
 }
 

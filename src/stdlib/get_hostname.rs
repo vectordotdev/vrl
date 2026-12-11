@@ -39,7 +39,7 @@ impl Function for GetHostname {
         _ctx: &mut FunctionCompileContext,
         _: ArgumentList,
     ) -> Compiled {
-        Ok(GetHostnameFn.into_expr())
+        Ok(GetHostnameFn.into())
     }
 
     #[cfg(target_arch = "wasm32")]
@@ -49,7 +49,7 @@ impl Function for GetHostname {
         ctx: &mut FunctionCompileContext,
         _: ArgumentList,
     ) -> Compiled {
-        Ok(super::WasmUnsupportedFunction::new(ctx.span(), TypeDef::bytes().fallible()).into_expr())
+        Ok(super::WasmUnsupportedFunction::new(ctx.span(), TypeDef::bytes().fallible()).into())
     }
 
     fn examples(&self) -> &'static [Example] {

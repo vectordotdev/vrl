@@ -102,7 +102,7 @@ impl Function for ToEntries {
         arguments: ArgumentList,
     ) -> Compiled {
         let value = arguments.required("value");
-        Ok(ToEntriesFn { value }.into_expr())
+        Ok(ToEntriesFn { value }.into())
     }
 }
 

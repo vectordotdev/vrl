@@ -59,7 +59,7 @@ impl Function for Keys {
         arguments: ArgumentList,
     ) -> Compiled {
         let value = arguments.required("value");
-        Ok(KeysFn { value }.into_expr())
+        Ok(KeysFn { value }.into())
     }
 }
 

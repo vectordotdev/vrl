@@ -47,7 +47,7 @@ impl Function for Unique {
     ) -> Compiled {
         let value = arguments.required("value");
 
-        Ok(UniqueFn { value }.into_expr())
+        Ok(UniqueFn { value }.into())
     }
 
     fn parameters(&self) -> &'static [Parameter] {

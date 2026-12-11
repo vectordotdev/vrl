@@ -52,7 +52,7 @@ impl Function for Append {
         let value = arguments.required("value");
         let items = arguments.required("items");
 
-        Ok(AppendFn { value, items }.into_expr())
+        Ok(AppendFn { value, items }.into())
     }
 }
 

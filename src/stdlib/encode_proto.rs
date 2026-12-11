@@ -121,7 +121,7 @@ impl Function for EncodeProto {
             value,
             allow_lossy_string_coercion,
         }
-        .into_expr())
+        .into())
     }
 }
 

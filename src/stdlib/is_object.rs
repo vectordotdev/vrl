@@ -65,7 +65,7 @@ impl Function for IsObject {
     ) -> Compiled {
         let value = arguments.required("value");
 
-        Ok(IsObjectFn { value }.into_expr())
+        Ok(IsObjectFn { value }.into())
     }
 }
 

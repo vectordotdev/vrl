@@ -46,7 +46,7 @@ impl Function for RandomBool {
         _ctx: &mut FunctionCompileContext,
         _arguments: ArgumentList,
     ) -> Compiled {
-        Ok(RandomBoolFn {}.into_expr())
+        Ok(RandomBoolFn {}.into())
     }
 }
 

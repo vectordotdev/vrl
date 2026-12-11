@@ -127,7 +127,7 @@ impl Function for ParseXml {
             parse_null,
             parse_number,
         }
-        .into_expr())
+        .into())
     }
 
     fn parameters(&self) -> &'static [Parameter] {

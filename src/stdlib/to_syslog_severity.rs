@@ -81,7 +81,7 @@ impl Function for ToSyslogSeverity {
     ) -> Compiled {
         let value = arguments.required("value");
 
-        Ok(ToSyslogSeverityFn { value }.into_expr())
+        Ok(ToSyslogSeverityFn { value }.into())
     }
 }
 

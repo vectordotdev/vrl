@@ -65,7 +65,7 @@ impl Function for IsNull {
     ) -> Compiled {
         let value = arguments.required("value");
 
-        Ok(IsNullFn { value }.into_expr())
+        Ok(IsNullFn { value }.into())
     }
 }
 

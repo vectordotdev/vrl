@@ -88,7 +88,7 @@ impl Function for UuidV7 {
     ) -> Compiled {
         let timestamp = arguments.optional("timestamp");
 
-        Ok(UuidV7Fn { timestamp }.into_expr())
+        Ok(UuidV7Fn { timestamp }.into())
     }
 }
 
