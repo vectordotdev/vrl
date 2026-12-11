@@ -63,7 +63,7 @@ impl Function for Unnest {
 
     fn description(&self) -> &'static str {
         indoc! {"
-            Unnest an array field from an object to create an array of objects using that field; keeping all other fields.
+            Expand an array at the given path into one output value per element.
 
             Assigning the array result of this to `.` results in multiple events being emitted from `remap`. See the
             [`remap` transform docs](/docs/reference/configuration/transforms/remap/#emitting-multiple-log-events) for more details.
@@ -86,7 +86,8 @@ impl Function for Unnest {
 
     fn return_rules(&self) -> &'static [&'static str] {
         &[
-            "Returns an array of objects that matches the original object, but each with the specified path replaced with a single element from the original path.",
+            "When `path` contains only object fields, each output preserves the other fields and replaces the array at `path` with one of its elements.",
+            "For indexed paths, removing the source array and pruning empty containers can shift other entries. Reinserting at the original path can overwrite another entry, including an earlier one when the path uses a negative index.",
         ]
     }
 
@@ -120,6 +121,14 @@ impl Function for Unnest {
                 result: Ok(
                     r#"[{"hostname": "localhost", "event": {"messages": "message 1"}}, {"hostname": "localhost", "event": {"messages": "message 2"}}]"#,
                 ),
+            },
+            example! {
+                title: "Unnest an array at a negative index",
+                source: indoc! {r#"
+                    . = {"batches": [["keep"], [1, 2]]}
+                    . = unnest(.batches[-1])
+                "#},
+                result: Ok(r#"[{"batches": [1]}, {"batches": [2]}]"#),
             },
         ]
     }
