@@ -65,7 +65,7 @@ impl Function for IsRegex {
     ) -> Compiled {
         let value = arguments.required("value");
 
-        Ok(IsRegexFn { value }.as_expr())
+        Ok(IsRegexFn { value }.into_expr())
     }
 }
 

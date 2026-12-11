@@ -60,7 +60,7 @@ impl Function for DirName {
     ) -> Compiled {
         let value = arguments.required("value");
 
-        Ok(DirNameFn { value }.as_expr())
+        Ok(DirNameFn { value }.into_expr())
     }
 
     fn examples(&self) -> &'static [Example] {

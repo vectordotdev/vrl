@@ -69,7 +69,7 @@ impl Function for ParseTokens {
     ) -> Compiled {
         let value = arguments.required("value");
 
-        Ok(ParseTokensFn { value }.as_expr())
+        Ok(ParseTokensFn { value }.into_expr())
     }
 
     fn parameters(&self) -> &'static [Parameter] {

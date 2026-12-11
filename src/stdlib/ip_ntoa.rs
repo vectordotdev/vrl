@@ -64,7 +64,7 @@ impl Function for IpNtoa {
     ) -> Compiled {
         let value = arguments.required("value");
 
-        Ok(IpNtoaFn { value }.as_expr())
+        Ok(IpNtoaFn { value }.into_expr())
     }
 }
 

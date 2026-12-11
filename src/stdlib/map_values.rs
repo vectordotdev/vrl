@@ -133,7 +133,7 @@ impl Function for MapValues {
             recursive,
             closure,
         }
-        .as_expr())
+        .into_expr())
     }
 
     fn closure(&self) -> Option<closure::Definition> {

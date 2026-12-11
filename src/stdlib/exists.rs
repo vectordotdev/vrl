@@ -69,7 +69,7 @@ impl Function for Exists {
     ) -> Compiled {
         let query = arguments.required_query("field")?;
 
-        Ok(ExistsFn { query }.as_expr())
+        Ok(ExistsFn { query }.into_expr())
     }
 }
 

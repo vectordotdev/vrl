@@ -95,7 +95,7 @@ impl Function for Round {
         let value = arguments.required("value");
         let precision = arguments.optional("precision");
 
-        Ok(RoundFn { value, precision }.as_expr())
+        Ok(RoundFn { value, precision }.into_expr())
     }
 }
 

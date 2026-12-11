@@ -90,7 +90,7 @@ impl Function for RandomFloat {
                 })?;
         }
 
-        Ok(RandomFloatFn { min, max }.as_expr())
+        Ok(RandomFloatFn { min, max }.into_expr())
     }
 }
 

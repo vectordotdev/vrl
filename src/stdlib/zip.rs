@@ -118,7 +118,7 @@ impl Function for Zip {
         let array_0 = ConstOrExpr::new(arguments.required("array_0"), state);
         let array_1 = ConstOrExpr::optional(arguments.optional("array_1"), state);
 
-        Ok(ZipFn { array_0, array_1 }.as_expr())
+        Ok(ZipFn { array_0, array_1 }.into_expr())
     }
 }
 

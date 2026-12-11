@@ -131,7 +131,7 @@ impl Function for Slice {
         let start = arguments.required("start");
         let end = arguments.optional("end");
 
-        Ok(SliceFn { value, start, end }.as_expr())
+        Ok(SliceFn { value, start, end }.into_expr())
     }
 }
 

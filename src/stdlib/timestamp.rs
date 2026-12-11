@@ -72,7 +72,7 @@ impl Function for Timestamp {
     ) -> Compiled {
         let value = arguments.required("value");
 
-        Ok(TimestampFn { value }.as_expr())
+        Ok(TimestampFn { value }.into_expr())
     }
 }
 

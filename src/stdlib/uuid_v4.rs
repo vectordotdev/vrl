@@ -41,7 +41,7 @@ impl Function for UuidV4 {
         _ctx: &mut FunctionCompileContext,
         _: ArgumentList,
     ) -> Compiled {
-        Ok(UuidV4Fn.as_expr())
+        Ok(UuidV4Fn.into_expr())
     }
 }
 

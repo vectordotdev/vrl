@@ -51,7 +51,7 @@ impl Function for DecodeZstd {
     ) -> Compiled {
         let value = arguments.required("value");
 
-        Ok(DecodeZstdFn { value }.as_expr())
+        Ok(DecodeZstdFn { value }.into_expr())
     }
 
     fn parameters(&self) -> &'static [Parameter] {

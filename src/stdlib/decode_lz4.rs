@@ -77,7 +77,7 @@ impl Function for DecodeLz4 {
             buf_size,
             prepended_size,
         }
-        .as_expr())
+        .into_expr())
     }
 
     fn parameters(&self) -> &'static [Parameter] {

@@ -77,7 +77,7 @@ impl Function for EncodeBase64 {
             padding,
             charset,
         }
-        .as_expr())
+        .into_expr())
     }
 
     fn examples(&self) -> &'static [Example] {

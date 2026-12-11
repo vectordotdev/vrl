@@ -41,7 +41,7 @@ impl Function for Downcase {
     ) -> Compiled {
         let value = arguments.required("value");
 
-        Ok(DowncaseFn { value }.as_expr())
+        Ok(DowncaseFn { value }.into_expr())
     }
 
     fn examples(&self) -> &'static [Example] {

@@ -48,7 +48,7 @@ impl Function for StripAnsiEscapeCodes {
     ) -> Compiled {
         let value = arguments.required("value");
 
-        Ok(StripAnsiEscapeCodesFn { value }.as_expr())
+        Ok(StripAnsiEscapeCodesFn { value }.into_expr())
     }
 }
 

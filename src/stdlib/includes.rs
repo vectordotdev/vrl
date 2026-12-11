@@ -63,7 +63,7 @@ impl Function for Includes {
         let value = arguments.required("value");
         let item = arguments.required("item");
 
-        Ok(IncludesFn { value, item }.as_expr())
+        Ok(IncludesFn { value, item }.into_expr())
     }
 }
 

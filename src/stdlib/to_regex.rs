@@ -72,7 +72,7 @@ impl Function for ToRegex {
     ) -> Compiled {
         warn!("`to_regex` is an expensive function that could impact throughput.");
         let value = arguments.required("value");
-        Ok(ToRegexFn { value }.as_expr())
+        Ok(ToRegexFn { value }.into_expr())
     }
 }
 

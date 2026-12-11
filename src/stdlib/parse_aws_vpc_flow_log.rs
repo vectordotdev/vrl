@@ -153,7 +153,7 @@ impl Function for ParseAwsVpcFlowLog {
         let value = arguments.required("value");
         let format = arguments.optional("format");
 
-        Ok(ParseAwsVpcFlowLogFn::new(value, format).as_expr())
+        Ok(ParseAwsVpcFlowLogFn::new(value, format).into_expr())
     }
 
     fn parameters(&self) -> &'static [Parameter] {

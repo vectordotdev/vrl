@@ -108,7 +108,7 @@ like `255.255.0.0`. The net mask can be either an IPv4 or IPv6 address."),
         let value = arguments.required("value");
         let subnet = arguments.required("subnet");
 
-        Ok(IpSubnetFn { value, subnet }.as_expr())
+        Ok(IpSubnetFn { value, subnet }.into_expr())
     }
 }
 

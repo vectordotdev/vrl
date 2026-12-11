@@ -115,7 +115,7 @@ impl Function for ParseGlog {
     ) -> Compiled {
         let value = arguments.required("value");
 
-        Ok(ParseGlogFn { value }.as_expr())
+        Ok(ParseGlogFn { value }.into_expr())
     }
 
     fn parameters(&self) -> &'static [Parameter] {

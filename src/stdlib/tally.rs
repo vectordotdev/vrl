@@ -53,7 +53,7 @@ impl Function for Tally {
     ) -> Compiled {
         let value = arguments.required("value");
 
-        Ok(TallyFn { value }.as_expr())
+        Ok(TallyFn { value }.into_expr())
     }
 
     fn parameters(&self) -> &'static [Parameter] {

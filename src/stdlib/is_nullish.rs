@@ -82,7 +82,7 @@ impl Function for IsNullish {
         arguments: ArgumentList,
     ) -> Compiled {
         let value = arguments.required("value");
-        Ok(IsNullishFn { value }.as_expr())
+        Ok(IsNullishFn { value }.into_expr())
     }
 }
 

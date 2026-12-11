@@ -68,7 +68,7 @@ impl Function for FormatTimestamp {
             format,
             timezone,
         }
-        .as_expr())
+        .into_expr())
     }
 
     fn examples(&self) -> &'static [Example] {

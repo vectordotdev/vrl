@@ -148,7 +148,7 @@ impl Function for Unnest {
             ctx.record_target_query(OwnedTargetPath::root(*prefix));
         }
 
-        Ok(UnnestFn { path }.as_expr())
+        Ok(UnnestFn { path }.into_expr())
     }
 }
 

@@ -96,7 +96,7 @@ impl Function for ParseCsv {
     ) -> Compiled {
         let value = arguments.required("value");
         let delimiter = arguments.optional("delimiter");
-        Ok(ParseCsvFn { value, delimiter }.as_expr())
+        Ok(ParseCsvFn { value, delimiter }.into_expr())
     }
 
     fn parameters(&self) -> &'static [Parameter] {

@@ -82,7 +82,7 @@ impl Function for Boolean {
     ) -> Compiled {
         let value = arguments.required("value");
 
-        Ok(BooleanFn { value }.as_expr())
+        Ok(BooleanFn { value }.into_expr())
     }
 }
 

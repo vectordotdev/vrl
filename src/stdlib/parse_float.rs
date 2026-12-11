@@ -69,7 +69,7 @@ impl Function for ParseFloat {
             .resolve_constant(state)
             .and_then(|value| parse_float(value).ok());
 
-        Ok(ParseFloatFn { value, constant }.as_expr())
+        Ok(ParseFloatFn { value, constant }.into_expr())
     }
 }
 

@@ -68,7 +68,7 @@ impl Function for IpToIpv6 {
     ) -> Compiled {
         let value = arguments.required("value");
 
-        Ok(IpToIpv6Fn { value }.as_expr())
+        Ok(IpToIpv6Fn { value }.into_expr())
     }
 }
 

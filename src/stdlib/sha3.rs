@@ -132,7 +132,7 @@ impl Function for Sha3 {
                 sha3_hex(&bytes, &variant),
             )))
         } else {
-            Ok(Sha3Fn { value, variant }.as_expr())
+            Ok(Sha3Fn { value, variant }.into_expr())
         }
     }
 }

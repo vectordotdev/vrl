@@ -677,7 +677,7 @@ impl Function for DnsLookup {
             class,
             options,
         }
-        .as_expr())
+        .into_expr())
     }
 
     #[cfg(target_arch = "wasm32")]
@@ -687,7 +687,7 @@ impl Function for DnsLookup {
         ctx: &mut FunctionCompileContext,
         _arguments: ArgumentList,
     ) -> Compiled {
-        Ok(super::WasmUnsupportedFunction::new(ctx.span(), TypeDef::bytes().fallible()).as_expr())
+        Ok(super::WasmUnsupportedFunction::new(ctx.span(), TypeDef::bytes().fallible()).into_expr())
     }
 }
 

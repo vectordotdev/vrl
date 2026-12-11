@@ -42,7 +42,7 @@ impl Function for TallyValue {
         let array = arguments.required("array");
         let value = arguments.required("value");
 
-        Ok(TallyValueFn { array, value }.as_expr())
+        Ok(TallyValueFn { array, value }.into_expr())
     }
 
     fn parameters(&self) -> &'static [Parameter] {

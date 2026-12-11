@@ -133,7 +133,7 @@ impl Function for Flatten {
             separator,
             except,
         }
-        .as_expr())
+        .into_expr())
     }
 }
 

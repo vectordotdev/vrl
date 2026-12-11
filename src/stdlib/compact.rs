@@ -138,7 +138,7 @@ impl Function for Compact {
             array,
             nullish,
         }
-        .as_expr())
+        .into_expr())
     }
 }
 

@@ -186,7 +186,7 @@ impl Function for ParseCef {
             strict,
             custom_field_map,
         }
-        .as_expr())
+        .into_expr())
     }
 }
 

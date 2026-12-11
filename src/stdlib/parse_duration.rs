@@ -165,7 +165,7 @@ impl Function for ParseDuration {
         let value = arguments.required("value");
         let unit = arguments.required("unit");
 
-        Ok(ParseDurationFn { value, unit }.as_expr())
+        Ok(ParseDurationFn { value, unit }.into_expr())
     }
 
     fn parameters(&self) -> &'static [Parameter] {

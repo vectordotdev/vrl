@@ -166,7 +166,7 @@ impl Function for EncodePercent {
             .try_bytes()
             .expect("ascii_set not bytes");
 
-        Ok(EncodePercentFn { value, ascii_set }.as_expr())
+        Ok(EncodePercentFn { value, ascii_set }.into_expr())
     }
 
     fn examples(&self) -> &'static [Example] {

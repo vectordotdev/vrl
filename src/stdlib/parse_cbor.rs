@@ -84,7 +84,7 @@ impl Function for ParseCbor {
         arguments: ArgumentList,
     ) -> Compiled {
         let value = arguments.required("value");
-        Ok(ParseCborFn { value }.as_expr())
+        Ok(ParseCborFn { value }.into_expr())
     }
 
     fn parameters(&self) -> &'static [Parameter] {

@@ -75,7 +75,7 @@ impl Function for String {
     ) -> Compiled {
         let value = arguments.required("value");
 
-        Ok(StringFn { value }.as_expr())
+        Ok(StringFn { value }.into_expr())
     }
 }
 

@@ -161,7 +161,7 @@ impl Function for DecryptIp {
         let key = arguments.required("key");
         let mode = arguments.required("mode");
 
-        Ok(DecryptIpFn { ip, key, mode }.as_expr())
+        Ok(DecryptIpFn { ip, key, mode }.into_expr())
     }
 }
 

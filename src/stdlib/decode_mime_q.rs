@@ -55,7 +55,7 @@ impl Function for DecodeMimeQ {
     ) -> Compiled {
         let value = arguments.required("value");
 
-        Ok(DecodeMimeQFn { value }.as_expr())
+        Ok(DecodeMimeQFn { value }.into_expr())
     }
 
     fn examples(&self) -> &'static [Example] {

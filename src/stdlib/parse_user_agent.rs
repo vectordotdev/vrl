@@ -229,7 +229,7 @@ impl Function for ParseUserAgent {
             mode,
             parser,
         }
-        .as_expr())
+        .into_expr())
     }
 }
 

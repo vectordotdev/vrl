@@ -95,7 +95,7 @@ impl Function for EncodeKeyValue {
             field_delimiter,
             flatten_boolean,
         }
-        .as_expr())
+        .into_expr())
     }
 
     fn examples(&self) -> &'static [Example] {

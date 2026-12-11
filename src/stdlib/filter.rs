@@ -117,7 +117,7 @@ impl Function for Filter {
         let value = arguments.required("value");
         let closure = arguments.required_closure()?;
 
-        Ok(FilterFn { value, closure }.as_expr())
+        Ok(FilterFn { value, closure }.into_expr())
     }
 
     fn closure(&self) -> Option<closure::Definition> {

@@ -258,7 +258,7 @@ impl Function for ParseInfluxDB {
     ) -> Compiled {
         let value = arguments.required("value");
 
-        Ok(ParseInfluxDBFn { value }.as_expr())
+        Ok(ParseInfluxDBFn { value }.into_expr())
     }
 }
 

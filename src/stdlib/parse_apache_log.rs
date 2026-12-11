@@ -119,7 +119,7 @@ impl Function for ParseApacheLog {
             format,
             timestamp_format,
         }
-        .as_expr())
+        .into_expr())
     }
 
     fn examples(&self) -> &'static [Example] {

@@ -200,7 +200,7 @@ impl Function for ShannonEntropy {
             value,
             segmentation,
         }
-        .as_expr())
+        .into_expr())
     }
 }
 

@@ -52,7 +52,7 @@ impl Function for Seahash {
     ) -> Compiled {
         let value = arguments.required("value");
 
-        Ok(SeahashFn { value }.as_expr())
+        Ok(SeahashFn { value }.into_expr())
     }
 
     fn parameters(&self) -> &'static [Parameter] {

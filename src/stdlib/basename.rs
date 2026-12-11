@@ -51,7 +51,7 @@ impl Function for BaseName {
     ) -> Compiled {
         let value = arguments.required("value");
 
-        Ok(BaseNameFn { value }.as_expr())
+        Ok(BaseNameFn { value }.into_expr())
     }
 
     fn examples(&self) -> &'static [Example] {

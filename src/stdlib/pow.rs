@@ -74,7 +74,7 @@ impl Function for Pow {
         let base = arguments.required("base");
         let exponent = arguments.required("exponent");
 
-        Ok(PowFn { base, exponent }.as_expr())
+        Ok(PowFn { base, exponent }.into_expr())
     }
 
     fn examples(&self) -> &'static [Example] {

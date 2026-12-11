@@ -54,7 +54,7 @@ impl Function for Pascalcase {
             value,
             original_case,
         }
-        .as_expr())
+        .into_expr())
     }
 
     fn examples(&self) -> &'static [Example] {

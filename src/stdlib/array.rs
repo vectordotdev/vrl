@@ -78,7 +78,7 @@ impl Function for Array {
     ) -> Compiled {
         let value = arguments.required("value");
 
-        Ok(ArrayFn { value }.as_expr())
+        Ok(ArrayFn { value }.into_expr())
     }
 }
 

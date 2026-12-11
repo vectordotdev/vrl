@@ -179,7 +179,7 @@ impl Function for ToBool {
     ) -> Compiled {
         let value = arguments.required("value");
 
-        Ok(ToBoolFn { value }.as_expr())
+        Ok(ToBoolFn { value }.into_expr())
     }
 }
 

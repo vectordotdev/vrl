@@ -93,7 +93,7 @@ impl Function for MatchArray {
             pattern,
             all,
         }
-        .as_expr())
+        .into_expr())
     }
 
     fn parameters(&self) -> &'static [Parameter] {

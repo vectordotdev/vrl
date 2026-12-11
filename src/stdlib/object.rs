@@ -75,7 +75,7 @@ impl Function for Object {
     ) -> Compiled {
         let value = arguments.required("value");
 
-        Ok(ObjectFn { value }.as_expr())
+        Ok(ObjectFn { value }.into_expr())
     }
 }
 

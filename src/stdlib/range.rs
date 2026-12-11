@@ -111,7 +111,7 @@ impl Function for Range {
         let end = arguments.required("end");
         let step = arguments.optional("step");
 
-        Ok(RangeFn { start, end, step }.as_expr())
+        Ok(RangeFn { start, end, step }.into_expr())
     }
 }
 

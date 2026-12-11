@@ -129,7 +129,7 @@ impl Function for EncryptIp {
         let key = arguments.required("key");
         let mode = arguments.required("mode");
 
-        Ok(EncryptIpFn { ip, key, mode }.as_expr())
+        Ok(EncryptIpFn { ip, key, mode }.into_expr())
     }
 }
 

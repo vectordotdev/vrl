@@ -120,7 +120,7 @@ impl Function for ToUnixTimestamp {
         )
         .expect("validated enum");
 
-        Ok(ToUnixTimestampFn { value, unit }.as_expr())
+        Ok(ToUnixTimestampFn { value, unit }.into_expr())
     }
 }
 

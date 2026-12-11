@@ -987,7 +987,7 @@ impl Function for Crc {
         let value = arguments.required("value");
         let algorithm = arguments.optional("algorithm");
 
-        Ok(CrcFn { value, algorithm }.as_expr())
+        Ok(CrcFn { value, algorithm }.into_expr())
     }
 }
 

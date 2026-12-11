@@ -50,7 +50,7 @@ impl Function for DecodeBase16 {
     ) -> Compiled {
         let value = arguments.required("value");
 
-        Ok(DecodeBase16Fn { value }.as_expr())
+        Ok(DecodeBase16Fn { value }.into_expr())
     }
 
     fn examples(&self) -> &'static [Example] {

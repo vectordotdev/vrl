@@ -65,7 +65,7 @@ impl Function for IsTimestamp {
     ) -> Compiled {
         let value = arguments.required("value");
 
-        Ok(IsTimestampFn { value }.as_expr())
+        Ok(IsTimestampFn { value }.into_expr())
     }
 }
 

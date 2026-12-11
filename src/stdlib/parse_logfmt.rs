@@ -93,6 +93,6 @@ impl Function for ParseLogFmt {
             whitespace,
             standalone_key,
         }
-        .as_expr())
+        .into_expr())
     }
 }

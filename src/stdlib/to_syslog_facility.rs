@@ -93,7 +93,7 @@ impl Function for ToSyslogFacility {
     ) -> Compiled {
         let value = arguments.required("value");
 
-        Ok(ToSyslogFacilityFn { value }.as_expr())
+        Ok(ToSyslogFacilityFn { value }.into_expr())
     }
 }
 

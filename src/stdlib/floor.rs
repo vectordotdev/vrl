@@ -75,7 +75,7 @@ impl Function for Floor {
         let value = arguments.required("value");
         let precision = arguments.optional("precision");
 
-        Ok(FloorFn { value, precision }.as_expr())
+        Ok(FloorFn { value, precision }.into_expr())
     }
 
     fn examples(&self) -> &'static [Example] {

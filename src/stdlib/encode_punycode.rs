@@ -51,7 +51,7 @@ impl Function for EncodePunycode {
         let value = arguments.required("value");
         let validate = arguments.optional("validate");
 
-        Ok(EncodePunycodeFn { value, validate }.as_expr())
+        Ok(EncodePunycodeFn { value, validate }.into_expr())
     }
 
     fn examples(&self) -> &'static [Example] {

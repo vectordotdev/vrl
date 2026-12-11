@@ -147,7 +147,7 @@ impl Function for ParseAwsCloudWatchLogSubscriptionMessage {
     ) -> Compiled {
         let value = arguments.required("value");
 
-        Ok(ParseAwsCloudWatchLogSubscriptionMessageFn { value }.as_expr())
+        Ok(ParseAwsCloudWatchLogSubscriptionMessageFn { value }.into_expr())
     }
 
     fn parameters(&self) -> &'static [Parameter] {

@@ -63,7 +63,7 @@ impl Function for FormatInt {
         let value = arguments.required("value");
         let base = arguments.optional("base");
 
-        Ok(FormatIntFn { value, base }.as_expr())
+        Ok(FormatIntFn { value, base }.into_expr())
     }
 
     fn examples(&self) -> &'static [Example] {

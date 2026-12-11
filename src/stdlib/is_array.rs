@@ -70,7 +70,7 @@ impl Function for IsArray {
     ) -> Compiled {
         let value = arguments.required("value");
 
-        Ok(IsArrayFn { value }.as_expr())
+        Ok(IsArrayFn { value }.into_expr())
     }
 }
 

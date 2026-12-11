@@ -42,7 +42,7 @@ impl Function for EncodeBase16 {
     ) -> Compiled {
         let value = arguments.required("value");
 
-        Ok(EncodeBase16Fn { value }.as_expr())
+        Ok(EncodeBase16Fn { value }.into_expr())
     }
 
     fn examples(&self) -> &'static [Example] {

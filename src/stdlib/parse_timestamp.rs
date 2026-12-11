@@ -118,7 +118,7 @@ impl Function for ParseTimestamp {
             format,
             timezone,
         }
-        .as_expr())
+        .into_expr())
     }
 
     fn parameters(&self) -> &'static [Parameter] {

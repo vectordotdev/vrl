@@ -72,7 +72,7 @@ impl Function for ContainsAll {
             substrings,
             case_sensitive,
         }
-        .as_expr())
+        .into_expr())
     }
 
     fn examples(&self) -> &'static [Example] {

@@ -84,7 +84,7 @@ impl Function for RandomBytes {
                 })?;
         }
 
-        Ok(RandomBytesFn { length }.as_expr())
+        Ok(RandomBytesFn { length }.into_expr())
     }
 }
 

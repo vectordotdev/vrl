@@ -61,7 +61,7 @@ impl Function for Join {
         let value = arguments.required("value");
         let separator = arguments.optional("separator");
 
-        Ok(JoinFn { value, separator }.as_expr())
+        Ok(JoinFn { value, separator }.into_expr())
     }
 
     fn examples(&self) -> &'static [Example] {
