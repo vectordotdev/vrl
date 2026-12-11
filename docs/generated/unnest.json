@@ -16,10 +16,6 @@
   "return": {
     "types": [
       "array"
-    ],
-    "rules": [
-      "When `path` contains only object fields, each output preserves the other fields and replaces the array at `path` with one of its elements.",
-      "For indexed paths, removing the source array and pruning empty containers can shift other entries. Reinserting at the original path can overwrite another entry, including an earlier one when the path uses a negative index."
     ]
   },
   "internal_failure_reasons": [
@@ -59,17 +55,45 @@
       ]
     },
     {
-      "title": "Unnest an array at a negative index",
-      "source": ". = {\"batches\": [[\"keep\"], [1, 2]]}\n. = unnest(.batches[-1])\n",
+      "title": "Unnest at a positive index and overwrite a later entry",
+      "source": ". = {\"batches\": [[\"before\"], [1, 2], [\"after\"]]}\n. = unnest(.batches[1])\n",
       "return": [
         {
           "batches": [
+            [
+              "before"
+            ],
             1
           ]
         },
         {
           "batches": [
+            [
+              "before"
+            ],
             2
+          ]
+        }
+      ]
+    },
+    {
+      "title": "Unnest at a negative index and overwrite an earlier entry",
+      "source": ". = {\"batches\": [[\"before\"], [1, 2], [\"after\"]]}\n. = unnest(.batches[-2])\n",
+      "return": [
+        {
+          "batches": [
+            1,
+            [
+              "after"
+            ]
+          ]
+        },
+        {
+          "batches": [
+            2,
+            [
+              "after"
+            ]
           ]
         }
       ]

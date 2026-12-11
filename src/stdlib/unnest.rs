@@ -84,13 +84,6 @@ impl Function for Unnest {
         kind::ARRAY
     }
 
-    fn return_rules(&self) -> &'static [&'static str] {
-        &[
-            "When `path` contains only object fields, each output preserves the other fields and replaces the array at `path` with one of its elements.",
-            "For indexed paths, removing the source array and pruning empty containers can shift other entries. Reinserting at the original path can overwrite another entry, including an earlier one when the path uses a negative index.",
-        ]
-    }
-
     fn parameters(&self) -> &'static [Parameter] {
         const PARAMETERS: &[Parameter] = &[Parameter::required(
             "path",
@@ -123,12 +116,20 @@ impl Function for Unnest {
                 ),
             },
             example! {
-                title: "Unnest an array at a negative index",
+                title: "Unnest at a positive index and overwrite a later entry",
                 source: indoc! {r#"
-                    . = {"batches": [["keep"], [1, 2]]}
-                    . = unnest(.batches[-1])
+                    . = {"batches": [["before"], [1, 2], ["after"]]}
+                    . = unnest(.batches[1])
                 "#},
-                result: Ok(r#"[{"batches": [1]}, {"batches": [2]}]"#),
+                result: Ok(r#"[{"batches": [["before"], 1]}, {"batches": [["before"], 2]}]"#),
+            },
+            example! {
+                title: "Unnest at a negative index and overwrite an earlier entry",
+                source: indoc! {r#"
+                    . = {"batches": [["before"], [1, 2], ["after"]]}
+                    . = unnest(.batches[-2])
+                "#},
+                result: Ok(r#"[{"batches": [1, ["after"]]}, {"batches": [2, ["after"]]}]"#),
             },
         ]
     }
