@@ -61,6 +61,10 @@ impl Function for Log {
         false
     }
 
+    fn warn_on_unused_result(&self) -> bool {
+        false
+    }
+
     fn parameters(&self) -> &'static [Parameter] {
         PARAMETERS
     }

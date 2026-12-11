@@ -55,6 +55,10 @@ impl Function for Assert {
         false
     }
 
+    fn warn_on_unused_result(&self) -> bool {
+        false
+    }
+
     fn parameters(&self) -> &'static [Parameter] {
         const PARAMETERS: &[Parameter] = &[
             Parameter::required("condition", kind::BOOLEAN, "The condition to check."),
