@@ -53,8 +53,7 @@ fn unnest_borrowed(root: &Value, path: &OwnedValuePath) -> Resolved {
 }
 
 fn unnest_owned(mut root: Value, path: &OwnedValuePath) -> Resolved {
-    let len = validate_array(&root, path)?.len();
-    if len == 0 {
+    if validate_array(&root, path)?.is_empty() {
         return Ok(Value::Array(Vec::new()));
     }
     if path.segments.is_empty() {
@@ -85,25 +84,25 @@ fn unnest_owned(mut root: Value, path: &OwnedValuePath) -> Resolved {
             }
         };
 
-        let Some(last) = values.pop() else {
-            return Ok(Value::Array(Vec::new()));
+        // Use the extracted array's slots to hold the output events.
+        let Some((last, rest)) = values.split_last_mut() else {
+            return Ok(Value::Array(values));
         };
 
-        let mut events = Vec::with_capacity(len);
-        for value in values {
+        for value in rest {
             let mut event = root.clone();
             if let Some(slot) = event.get_mut(path) {
-                *slot = value;
+                *slot = std::mem::replace(value, Value::Null);
             }
-            events.push(event);
+            *value = event;
         }
 
         if let Some(slot) = root.get_mut(path) {
-            *slot = last;
+            *slot = std::mem::replace(last, Value::Null);
         }
-        events.push(root);
+        *last = root;
 
-        return Ok(Value::Array(events));
+        return Ok(Value::Array(values));
     }
 
     let mut values = root
@@ -114,21 +113,20 @@ fn unnest_owned(mut root: Value, path: &OwnedValuePath) -> Resolved {
         })?
         .try_array()?;
 
-    let Some(last) = values.pop() else {
-        return Ok(Value::Array(Vec::new()));
+    let Some((last, rest)) = values.split_last_mut() else {
+        return Ok(Value::Array(values));
     };
 
-    let mut events = Vec::with_capacity(len);
-    for value in values {
+    for value in rest {
         let mut event = root.clone();
-        event.insert(path, value);
-        events.push(event);
+        event.insert(path, std::mem::replace(value, Value::Null));
+        *value = event;
     }
 
-    root.insert(path, last);
-    events.push(root);
+    root.insert(path, std::mem::replace(last, Value::Null));
+    *last = root;
 
-    Ok(Value::Array(events))
+    Ok(Value::Array(values))
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -793,6 +791,27 @@ mod tests {
             let got_owned = unnest_owned(input, &path);
             assert_eq!(got_borrowed, expected, "unnest_borrowed path={path_str}");
             assert_eq!(got_owned, expected, "unnest_owned path={path_str}");
+        }
+    }
+
+    #[test]
+    fn unnest_owned_reuses_array_buffer() {
+        let cases = [
+            (
+                ".events",
+                value!({"events": [1, 2]}),
+                value!([{"events": 1}, {"events": 2}]),
+            ),
+            (".[0]", value!([[1, 2], 0]), value!([[1], [2]])),
+        ];
+
+        for (path, input, expected) in cases {
+            let path = parse_value_path(path).unwrap();
+            let input_buffer = input.get(&path).unwrap().as_array_unwrap().as_ptr();
+            let output = unnest_owned(input, &path).unwrap();
+
+            assert_eq!(output.as_array_unwrap().as_ptr(), input_buffer, "{path}");
+            assert_eq!(output, expected, "{path}");
         }
     }
 }

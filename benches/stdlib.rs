@@ -3629,7 +3629,7 @@ fn unnest(c: &mut Criterion) {
         vrl::path::parse_value_path(".events").expect("valid path"),
     ));
 
-    let cases: [(&str, expression::Expr, Value, Option<usize>); 9] = [
+    let cases: [(&str, expression::Expr, Value, Option<usize>); 10] = [
         (
             "empty_1kb",
             query!(".empty_events"),
@@ -3677,6 +3677,15 @@ fn unnest(c: &mut Criterion) {
             query!(".nested.events"),
             build_unnest_payload(512 * 1024, 10, 256, true),
             Some(10),
+        ),
+        (
+            "indexed_root_10k_items",
+            query!(".[0]"),
+            Value::Array(vec![
+                Value::Array((0..10_000).map(Value::Integer).collect()),
+                Value::Integer(0),
+            ]),
+            Some(10_000),
         ),
         (
             "owned_container_500kb_1_item",
