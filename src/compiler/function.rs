@@ -71,6 +71,12 @@ pub trait Function: Send + Sync + fmt::Debug {
         true
     }
 
+    /// Whether the compiler should warn when a call's result is discarded.
+    /// Functions typically called for their effects can return `false`.
+    fn warn_on_unused_result(&self) -> bool {
+        true
+    }
+
     /// One or more examples demonstrating usage of the function in VRL source
     /// code.
     fn examples(&self) -> &'static [Example];

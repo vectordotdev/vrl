@@ -18,8 +18,8 @@
 /// ## Caveats
 /// - **Closures**: Closure support is minimal. For now, we are only ensuring that there are no false positives.
 /// - **Variable Shadowing**: Variable shadowing is not supported. Unused variables will not be detected in this case.
-use crate::compiler::codes;
 use crate::compiler::parser::{Ident, Node};
+use crate::compiler::{Function, codes};
 use crate::diagnostic::{Diagnostic, DiagnosticList, Label, Note, Severity};
 use crate::parser::ast::{
     Array, Assignment, AssignmentOp, AssignmentTarget, Block, Container, Expr, FunctionCall,
@@ -30,17 +30,15 @@ use crate::parser::{Literal, Program, Span};
 use std::collections::{BTreeMap, HashMap};
 use tracing::warn;
 
-const SIDE_EFFECT_FUNCTIONS: [&str; 5] =
-    ["del", "log", "assert", "assert_eq", "set_semantic_meaning"];
-
 #[must_use]
-pub fn check_for_unused_results(ast: &Program) -> DiagnosticList {
-    let expression_visitor = AstVisitor { ast };
+pub fn check_for_unused_results(ast: &Program, functions: &[Box<dyn Function>]) -> DiagnosticList {
+    let expression_visitor = AstVisitor { ast, functions };
     expression_visitor.check_for_unused_results()
 }
 
 pub struct AstVisitor<'a> {
     ast: &'a Program,
+    functions: &'a [Box<dyn Function>],
 }
 
 #[derive(Default, Debug, Clone)]
@@ -365,7 +363,13 @@ impl AstVisitor<'_> {
             state.mark_level_as_expecting_result();
         }
 
-        if !SIDE_EFFECT_FUNCTIONS.contains(&function_call.ident.0.as_str()) {
+        if function_call.closure.is_some()
+            || self
+                .functions
+                .iter()
+                .find(|function| function.identifier() == function_call.ident.0.as_str())
+                .is_none_or(|function| function.warn_on_unused_result())
+        {
             if let Some(closure) = &function_call.closure {
                 state.mark_visiting_closure();
                 for variable in &closure.variables {
@@ -431,6 +435,10 @@ impl AstVisitor<'_> {
 #[cfg(test)]
 mod test {
     use crate::compiler::codes;
+    use crate::compiler::expression::Expr;
+    use crate::prelude::{
+        ArgumentList, Compiled, Example, Function, FunctionCompileContext, TypeState, Value, kind,
+    };
     use crate::stdlib;
     use indoc::indoc;
 
@@ -555,6 +563,77 @@ mod test {
             source,
             &["unused result for function call `random_bool()`".to_string()],
         );
+    }
+
+    #[test]
+    fn builtin_functions_can_be_called_for_effects() {
+        let source = indoc! {r#"
+            del(.field)
+            log("started")
+            assert!(true)
+            assert_eq!(1, 1)
+            true
+        "#};
+        unused_test(source, &[]);
+    }
+
+    #[test]
+    fn uses_the_registered_functions_unused_result_policy() {
+        #[derive(Debug)]
+        struct CustomFunction(bool);
+
+        impl Function for CustomFunction {
+            fn identifier(&self) -> &'static str {
+                "custom_function"
+            }
+
+            fn description(&self) -> &'static str {
+                "Test function with configurable unused-result warnings."
+            }
+
+            fn category(&self) -> &'static str {
+                "test"
+            }
+
+            fn return_kind(&self) -> u16 {
+                kind::NULL
+            }
+
+            fn examples(&self) -> &'static [Example] {
+                &[]
+            }
+
+            fn warn_on_unused_result(&self) -> bool {
+                self.0
+            }
+
+            fn compile(
+                &self,
+                _: &TypeState,
+                _: &mut FunctionCompileContext,
+                _: ArgumentList,
+            ) -> Compiled {
+                Ok(Box::new(Expr::from(Value::Null)))
+            }
+        }
+
+        for warn in [false, true] {
+            let functions: Vec<Box<dyn Function>> = vec![
+                Box::new(CustomFunction(warn)),
+                Box::new(CustomFunction(!warn)),
+            ];
+            let warnings = crate::compiler::compile("custom_function()\ntrue", &functions)
+                .unwrap()
+                .warnings;
+
+            assert_eq!(warnings.len(), usize::from(warn));
+            if warn {
+                assert_eq!(
+                    warnings.first().unwrap().code,
+                    codes::WarningCode::UnusedCode as usize
+                );
+            }
+        }
     }
 
     #[test]
