@@ -20,6 +20,10 @@ impl Object {
     pub fn new(inner: BTreeMap<KeyString, Expr>) -> Self {
         Self { inner }
     }
+
+    pub(crate) fn into_inner(self) -> BTreeMap<KeyString, Expr> {
+        self.inner
+    }
 }
 
 impl Deref for Object {
