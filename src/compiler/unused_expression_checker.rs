@@ -363,28 +363,33 @@ impl AstVisitor<'_> {
             state.mark_level_as_expecting_result();
         }
 
-        if function_call.closure.is_some()
-            || self
-                .functions
-                .iter()
-                .find(|function| function.identifier() == function_call.ident.0.as_str())
-                .is_none_or(|function| function.warn_on_unused_result())
-        {
-            if let Some(closure) = &function_call.closure {
-                state.mark_visiting_closure();
-                for variable in &closure.variables {
-                    state.mark_identifier_pending_usage(&variable.node, &variable.span);
-                }
-                state.mark_level_as_expecting_result();
-                self.visit_block(&closure.block, state);
-                state.mark_level_as_not_expecting_result();
-            } else if state.is_unused() {
-                state.append_diagnostic(
-                    format!("unused result for function call `{function_call}`"),
-                    span,
-                );
+        if let Some(closure) = &function_call.closure {
+            state.mark_visiting_closure();
+            for variable in &closure.variables {
+                state.mark_identifier_pending_usage(&variable.node, &variable.span);
             }
+            state.mark_level_as_expecting_result();
+            self.visit_block(&closure.block, state);
+            state.mark_level_as_not_expecting_result();
             state.mark_not_visiting_closure();
+        } else {
+            let result_is_unused = state.is_unused();
+            // The policy also controls whether the call clears active closure tracking.
+            if (result_is_unused || state.visiting_closure)
+                && self
+                    .functions
+                    .iter()
+                    .find(|function| function.identifier() == function_call.ident.0.as_str())
+                    .is_none_or(|function| function.warn_on_unused_result())
+            {
+                if result_is_unused {
+                    state.append_diagnostic(
+                        format!("unused result for function call `{function_call}`"),
+                        span,
+                    );
+                }
+                state.mark_not_visiting_closure();
+            }
         }
 
         if !function_call.abort_on_error && state.is_within_block() {
@@ -441,6 +446,47 @@ mod test {
     };
     use crate::stdlib;
     use indoc::indoc;
+
+    #[derive(Debug)]
+    struct CustomFunction {
+        warn_on_unused_result: bool,
+        identifier: fn() -> &'static str,
+    }
+
+    impl Function for CustomFunction {
+        fn identifier(&self) -> &'static str {
+            (self.identifier)()
+        }
+
+        fn description(&self) -> &'static str {
+            "Test function with configurable unused-result warnings."
+        }
+
+        fn category(&self) -> &'static str {
+            "test"
+        }
+
+        fn return_kind(&self) -> u16 {
+            kind::NULL
+        }
+
+        fn examples(&self) -> &'static [Example] {
+            &[]
+        }
+
+        fn warn_on_unused_result(&self) -> bool {
+            self.warn_on_unused_result
+        }
+
+        fn compile(
+            &self,
+            _: &TypeState,
+            _: &mut FunctionCompileContext,
+            _: ArgumentList,
+        ) -> Compiled {
+            Ok(Box::new(Expr::from(Value::Null)))
+        }
+    }
 
     fn unused_test(source: &str, expected_warnings: &[String]) {
         let warnings = crate::compiler::compile(source, &stdlib::all())
@@ -579,48 +625,17 @@ mod test {
 
     #[test]
     fn uses_the_registered_functions_unused_result_policy() {
-        #[derive(Debug)]
-        struct CustomFunction(bool);
-
-        impl Function for CustomFunction {
-            fn identifier(&self) -> &'static str {
-                "custom_function"
-            }
-
-            fn description(&self) -> &'static str {
-                "Test function with configurable unused-result warnings."
-            }
-
-            fn category(&self) -> &'static str {
-                "test"
-            }
-
-            fn return_kind(&self) -> u16 {
-                kind::NULL
-            }
-
-            fn examples(&self) -> &'static [Example] {
-                &[]
-            }
-
-            fn warn_on_unused_result(&self) -> bool {
-                self.0
-            }
-
-            fn compile(
-                &self,
-                _: &TypeState,
-                _: &mut FunctionCompileContext,
-                _: ArgumentList,
-            ) -> Compiled {
-                Ok(Box::new(Expr::from(Value::Null)))
-            }
-        }
-
+        let identifier = || "custom_function";
         for warn in [false, true] {
             let functions: Vec<Box<dyn Function>> = vec![
-                Box::new(CustomFunction(warn)),
-                Box::new(CustomFunction(!warn)),
+                Box::new(CustomFunction {
+                    warn_on_unused_result: warn,
+                    identifier,
+                }),
+                Box::new(CustomFunction {
+                    warn_on_unused_result: !warn,
+                    identifier,
+                }),
             ];
             let warnings = crate::compiler::compile("custom_function()\ntrue", &functions)
                 .unwrap()
@@ -634,6 +649,17 @@ mod test {
                 );
             }
         }
+    }
+
+    #[test]
+    fn used_function_result_skips_registry_lookup() {
+        let ast = crate::parser::parse(".field = custom_function()\ntrue").unwrap();
+        let functions: [Box<dyn Function>; 1] = [Box::new(CustomFunction {
+            warn_on_unused_result: true,
+            identifier: || panic!("the checker looked up a function whose result was used"),
+        })];
+
+        assert!(super::check_for_unused_results(&ast, &functions).is_empty());
     }
 
     #[test]
