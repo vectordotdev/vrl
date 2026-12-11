@@ -4,6 +4,35 @@ Changelog is generated from fragments in `changelog.d/` by the `release` crate.
 
 <!-- changelog start -->
 
+## [0.40.0 (2026-11-30)](https://github.com/vectordotdev/vrl/releases/tag/v0.40.0)
+
+### Enhancements
+
+- The `encode_zstd` function now includes the uncompressed size in the Zstandard
+  frame header for inputs smaller than 128 KiB.
+  This changes the compressed bytes and their hashes while remaining compatible
+  with existing Zstandard decoders.
+
+  *Thanks to [pront](https://github.com/pront) for contributing PR [#2083](https://github.com/vectordotdev/vrl/pull/2083)!*
+- `ProgramInfo::target_queries` is now more precise for `get` and `unnest`. `get` no longer records a query for the whole event; the paths it reads, such as `.tags` in `get(.tags, path)`, are recorded from its arguments as for any other query. `unnest` now records the root of its target, because it copies the rest of the target around each element. Targets that prepare only the queried fields, such as Vector's metric events, no longer prepare the whole event for `get` calls, and keep the other fields when using `unnest`.
+
+  Functions can record additional paths they read with the new `FunctionCompileContext::record_target_query`. Hosts whose targets prepare only the queried fields should use it in custom functions that read the target directly instead of through their arguments. Previously, the root query from `get` could hide a missing query in programs that also called `get`; those functions may now read `null` until they record the paths they read.
+
+  *Thanks to [JinchengCao](https://github.com/JinchengCao) for contributing PR [#2075](https://github.com/vectordotdev/vrl/pull/2075)!*
+
+### Performance Improvements
+
+- Avoid temporary object-key allocations when inserting values through existing nested containers.
+
+  *Thanks to [titaneric](https://github.com/titaneric) for contributing PR [#2044](https://github.com/vectordotdev/vrl/pull/2044)!*
+
+### Fixes
+
+- Prevent `Value::insert` from partially modifying existing data when a path contains an invalid segment. Invalid paths still return `None`.
+
+  *Thanks to [titaneric](https://github.com/titaneric) for contributing PR [#2080](https://github.com/vectordotdev/vrl/pull/2080)!*
+
+
 ## [0.39.0 (2026-11-16)](https://github.com/vectordotdev/vrl/releases/tag/v0.39.0)
 
 ### New Features
@@ -44,6 +73,9 @@ Changelog is generated from fragments in `changelog.d/` by the `release` crate.
 - Accept `critical` keyword in `to_syslog_severity` in addition to `crit`.
 
   *Thanks to [slopggobblercobbler81](https://github.com/slopggobblercobbler81) for contributing PR [#2010](https://github.com/vectordotdev/vrl/pull/2010)!*
+
+### Performance Improvements
+
 - VRL programs that assign objects or arrays now run faster and allocate less: an assignment whose value
   isn't used (for example, any statement that isn't the last expression of a block) no longer makes a deep
   copy of the assigned value.
@@ -83,7 +115,7 @@ Changelog is generated from fragments in `changelog.d/` by the `release` crate.
 
 ## [0.37.0 (2026-10-19)](https://github.com/vectordotdev/vrl/releases/tag/v0.37.0)
 
-### Enhancements
+### Performance Improvements
 
 - Avoid allocating lookup paths for each event and metadata field read.
 
@@ -135,15 +167,18 @@ Changelog is generated from fragments in `changelog.d/` by the `release` crate.
 
 ### Enhancements
 
+- Optimise `merge` runtime performance and memory usage with zero-clone ownership transfer, single-pass entry traversal, size-adaptive shallow merging, and compile-time constant evaluation for literals, while hardening against deep recursion stack overflows and resolving type definition unsoundness for deep merges. Benchmarks show up to a 120% throughput increase for asymmetric merges and 26% for large flat objects.
+
+  *Thanks to [jimmystewpot](https://github.com/jimmystewpot) for contributing PR [#1953](https://github.com/vectordotdev/vrl/pull/1953)!*
+
+### Performance Improvements
+
 - Optimize `md5` runtime performance with stack-buffered hex encoding and compile-time constant evaluation for literals.
 
   *Thanks to [jimmystewpot](https://github.com/jimmystewpot) for contributing PR [#1930](https://github.com/vectordotdev/vrl/pull/1930)!*
 - Improve `for_each` performance and reduce memory allocations by iterating over collections directly, binding only the closure parameters that are used, and reusing compiler variable slots across iterations. Benchmarks show a 23–41% throughput improvement for arrays and objects.
 
   *Thanks to [jimmystewpot](https://github.com/jimmystewpot) for contributing PR [#1932](https://github.com/vectordotdev/vrl/pull/1932)!*
-- Optimise `merge` runtime performance and memory usage with zero-clone ownership transfer, single-pass entry traversal, size-adaptive shallow merging, and compile-time constant evaluation for literals, while hardening against deep recursion stack overflows and resolving type definition unsoundness for deep merges. Benchmarks show up to a 120% throughput increase for asymmetric merges and 26% for large flat objects.
-
-  *Thanks to [jimmystewpot](https://github.com/jimmystewpot) for contributing PR [#1953](https://github.com/vectordotdev/vrl/pull/1953)!*
 - Bump `convert_case` from 0.7.1 to 0.12.0, improving string casing function performance (`camelcase`, `snakecase`, `pascalcase`, `kebabcase`, `screamingsnakecase`) by approximately 70%.
 
   *Thanks to [jimmystewpot](https://github.com/jimmystewpot) for contributing PR [#1961](https://github.com/vectordotdev/vrl/pull/1961)!*
@@ -187,7 +222,7 @@ Changelog is generated from fragments in `changelog.d/` by the `release` crate.
 
   [PR #1821](https://github.com/vectordotdev/vrl/pull/1821) by [@jacklongsd](https://github.com/jacklongsd)
 
-### Enhancements
+### Performance Improvements
 
 - Improved performance of `parse_regex` and `parse_regex_all` by pre-computing capture group names and indices at compile time, replacing name-based hash lookups with direct index-based access at runtime.
 
@@ -240,6 +275,9 @@ Changelog is generated from fragments in `changelog.d/` by the `release` crate.
 - Added an optional `allow_lossy_string_coercion` argument to `encode_proto`. VRL's protobuf encoding stringifies `Boolean`, `Integer`, `Float`, and `Timestamp` values when assigned to a protobuf `string` field as a convenience for callers handling loosely typed input. The [protobuf JSON mapping](https://protobuf.dev/programming-guides/json/) only accepts a JSON string for a `string` field, so callers who want strict spec-compliant encoding can now pass `allow_lossy_string_coercion: false`. The default stays `true`, so today's behavior is unchanged.
 
   [PR #1764](https://github.com/vectordotdev/vrl/pull/1764) by [@pront](https://github.com/pront)
+
+### Performance Improvements
+
 - ~Improved performance of `parse_regex`/`parse_regex_all` by pre-computing capture group names and indices at compile time. Users may see anywhere from 4% to 13% speedups in some cases.~
 
   ~[PR #1773](https://github.com/vectordotdev/vrl/pull/1773) by [@thomasqueirozb](https://github.com/thomasqueirozb)~
@@ -714,10 +752,6 @@ Changelog is generated from fragments in `changelog.d/` by the `release` crate.
 - The `encode_proto` function was enhanced to automatically convert integer, float, and boolean values when passed to string proto fields.
 
   [PR #1304](https://github.com/vectordotdev/vrl/pull/1304) by [@roykim98](https://github.com/roykim98)
-- The `parse_user_agent` method now uses the [ua-parser](https://crates.io/crates/ua-parser) library
-  which is much faster than the previous library. The method's output remains unchanged.
-
-  [PR #1317](https://github.com/vectordotdev/vrl/pull/1317) by [@JakubOnderka](https://github.com/JakubOnderka)
 - Added support for excluded_boundaries in the `snakecase()` function. This allows users to leverage the same function `snakecase()` that they're already leveraging but tune it to handle specific scenarios where default boundaries are not desired.
 
   For example,
@@ -728,6 +762,13 @@ Changelog is generated from fragments in `changelog.d/` by the `release` crate.
   ```
 
   [PR #1324](https://github.com/vectordotdev/vrl/pull/1324) by [@brittonhayes](https://github.com/brittonhayes)
+
+### Performance Improvements
+
+- The `parse_user_agent` method now uses the [ua-parser](https://crates.io/crates/ua-parser) library
+  which is much faster than the previous library. The method's output remains unchanged.
+
+  [PR #1317](https://github.com/vectordotdev/vrl/pull/1317) by [@JakubOnderka](https://github.com/JakubOnderka)
 
 ### Fixes
 
@@ -760,15 +801,18 @@ Changelog is generated from fragments in `changelog.d/` by the `release` crate.
 - `ip_cidr_contains` method now also accepts an array of CIDRs.
 
   [PR #1248](https://github.com/vectordotdev/vrl/pull/1248) by [@JakubOnderka](https://github.com/JakubOnderka)
+- Added `shannon_entropy` function to generate [entropy](https://en.wikipedia.org/wiki/Entropy_(information_theory)) from a string.
+
+  [PR #1267](https://github.com/vectordotdev/vrl/pull/1267) by [@esensar](https://github.com/esensar)
+
+### Performance Improvements
+
 - Faster converting bytes to Unicode string by using SIMD instructions provided by simdutf8 crate.
   simdutf8 is up to 23 times faster than the std library on valid non-ASCII, up to four times on pure
   ASCII is the same method provided by Rust's standard library. This will speed up almost all VRL methods
   like `parse_json` or `parse_regex`.
 
   [PR #1249](https://github.com/vectordotdev/vrl/pull/1249) by [@JakubOnderka](https://github.com/JakubOnderka)
-- Added `shannon_entropy` function to generate [entropy](https://en.wikipedia.org/wiki/Entropy_(information_theory)) from a string.
-
-  [PR #1267](https://github.com/vectordotdev/vrl/pull/1267) by [@esensar](https://github.com/esensar)
 
 ### Fixes
 
@@ -1084,7 +1128,6 @@ Changelog is generated from fragments in `changelog.d/` by the `release` crate.
 ## `0.2.0` (2023-04-03)
 - added guard for the `limit` param of the `split` function to ensure it's not negative
 - renamed `Expression::as_value` to `Expression::resolve_constant`
-- `match` function now precompiles static regular expressions
 - enabled the `encrypt` and `decrypt` VRL functions on the WASM playground
 - update default branch to `main`
 - the following VRL functions now compile on WASM (but abort at runtime)
@@ -1093,6 +1136,10 @@ Changelog is generated from fragments in `changelog.d/` by the `release` crate.
   - `reverse_dns'
   - `parse_grok`
   - `parse_groks`
+
+### Performance Improvements
+
+- `match` function now precompiles static regular expressions
 
 ## `0.1.0` (2023-03-27)
 - VRL was split from the Vector repo

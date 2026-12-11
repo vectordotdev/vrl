@@ -706,17 +706,19 @@ mod tests {
         assert_eq!(
             &to_string::<Value>(
                 &btreemap! {
+                    "disabled" => false,
                     "lvl" => "info",
                     "msg" => "This is a log message",
                     "log_id" => 12345,
+                    "ready" => true,
                 },
-                &[KeyString::from("lvl"), KeyString::from("msg")],
+                &["disabled", "lvl", "absent", "ready", "msg"].map(KeyString::from),
                 "=",
                 " ",
                 true
             )
             .unwrap(),
-            r#"lvl=info msg="This is a log message" log_id=12345"#
+            r#"lvl=info ready msg="This is a log message" log_id=12345"#
         );
     }
 
@@ -769,5 +771,92 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn preserves_rust_scalar_values_in_struct_fields() {
+        #[derive(Serialize)]
+        struct Metrics {
+            signed: (i8, i16, i32, i128),
+            unsigned: (u8, u16, u32, u128),
+            ratios: (f32, f64),
+            separator: char,
+        }
+
+        let key = KeyString::from("metric");
+        let metrics = Metrics {
+            signed: (i8::MIN, i16::MIN, i32::MIN, i128::MIN),
+            unsigned: (u8::MAX, u16::MAX, u32::MAX, u128::MAX),
+            ratios: (0.1, 0.123_456_789_012_345),
+            separator: '=',
+        };
+
+        assert_eq!(
+            to_string([(&key, &metrics)], &[], "=", " ", true).unwrap(),
+            concat!(
+                "metric.Metrics.ratios.0=0.1 metric.Metrics.ratios.1=0.123456789012345 ",
+                r#"metric.Metrics.separator="=" "#,
+                "metric.Metrics.signed.0=-128 metric.Metrics.signed.1=-32768 ",
+                "metric.Metrics.signed.2=-2147483648 ",
+                "metric.Metrics.signed.3=-170141183460469231731687303715884105728 ",
+                "metric.Metrics.unsigned.0=255 metric.Metrics.unsigned.1=65535 ",
+                "metric.Metrics.unsigned.2=4294967295 ",
+                "metric.Metrics.unsigned.3=340282366920938463463374607431768211455",
+            )
+        );
+    }
+
+    #[test]
+    fn flattens_enum_variants_with_named_and_indexed_fields() {
+        #[derive(Serialize)]
+        struct Delay(u16, u16);
+
+        #[derive(Serialize)]
+        enum Event {
+            Idle,
+            Retry(Delay),
+            Position(i16, i16),
+            Started {
+                attempt: Option<u16>,
+                note: Option<&'static str>,
+            },
+        }
+
+        let key = KeyString::from("event");
+        let events = [
+            Event::Idle,
+            Event::Retry(Delay(1, 8)),
+            Event::Position(-3, 5),
+            Event::Started {
+                attempt: Some(2),
+                note: None,
+            },
+        ];
+
+        assert_eq!(
+            to_string([(&key, &events)], &[], "=", " ", true).unwrap(),
+            concat!(
+                "event.0.Event.Idle=null ",
+                "event.1.Event.Retry.Delay.0=1 event.1.Event.Retry.Delay.1=8 ",
+                "event.2.Event.Position.0=-3 event.2.Event.Position.1=5 ",
+                "event.3.Event.Started.attempt=2 event.3.Event.Started.note=null",
+            )
+        );
+    }
+
+    #[test]
+    fn propagates_custom_serialization_errors() {
+        struct InvalidField;
+
+        impl Serialize for InvalidField {
+            fn serialize<S: Serializer>(&self, _: S) -> Result<S::Ok, S::Error> {
+                Err(serde::ser::Error::custom("invalid field"))
+            }
+        }
+
+        let key = KeyString::from("field");
+        let error = to_string([(&key, &InvalidField)], &[], "=", " ", true).unwrap_err();
+
+        assert!(matches!(error, EncodingError::Other { msg } if msg == "invalid field"));
     }
 }

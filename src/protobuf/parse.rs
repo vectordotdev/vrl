@@ -181,7 +181,7 @@ mod tests {
         let descriptor = get_message_descriptor(&path, "test_protobuf3.v1.Person").unwrap();
         let encoded_value = value!(read_pb_file("test_protobuf3/v1/input/person_with_job.pb"));
         let raw_bytes = encoded_value.try_bytes().unwrap();
-        let dynamic_message = DynamicMessage::decode(descriptor.clone(), raw_bytes)
+        let dynamic_message = DynamicMessage::decode(descriptor, raw_bytes)
             .map_err(|error| format!("Error parsing protobuf: {error:?}"))
             .unwrap();
         let prost_value = prost_reflect::Value::Message(dynamic_message);

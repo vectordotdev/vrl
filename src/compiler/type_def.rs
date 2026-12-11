@@ -361,7 +361,7 @@ impl TypeDef {
             fallibility: fallible,
             kind: Kind::array(collection),
             purity: self.purity.clone(),
-            returns: self.returns.clone(),
+            returns: self.returns,
         }
     }
 
@@ -397,7 +397,7 @@ impl TypeDef {
             fallibility: fallible,
             kind: Kind::object(collection),
             purity: self.purity.clone(),
-            returns: self.returns.clone(),
+            returns: self.returns,
         }
     }
 

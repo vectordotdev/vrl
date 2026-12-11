@@ -1,8 +1,6 @@
 use std::{fmt, string::ToString};
 
-use chrono::SecondsFormat;
-
-use super::Value;
+use super::{FormattedTimestamp, Value};
 
 fn escape_quoted(s: &str) -> String {
     s.replace('\\', r"\\")
@@ -39,7 +37,7 @@ impl fmt::Display for Value {
                 write!(f, "[{joined}]")
             }
             Self::Timestamp(val) => {
-                write!(f, "t'{}'", val.to_rfc3339_opts(SecondsFormat::AutoSi, true))
+                write!(f, "t'{}'", FormattedTimestamp::new(val).as_str())
             }
             Self::Regex(regex) => write!(f, "r'{}'", **regex),
             Self::Null => write!(f, "null"),
