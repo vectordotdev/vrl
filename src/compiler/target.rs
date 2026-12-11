@@ -1,5 +1,4 @@
 #![allow(clippy::module_name_repetitions)]
-use std::any::Any;
 use std::convert::AsRef;
 
 use crate::path::OwnedTargetPath;
@@ -72,10 +71,10 @@ pub trait Target: std::fmt::Debug + SecretTarget {
         compact: bool,
     ) -> Result<Option<Value>, String>;
 
-    /// Returns this target as [`Any`] for downcasting.
+    /// Returns the event type reported by the embedder, if available.
     ///
     /// Defaults to `None`.
-    fn as_any(&self) -> Option<&dyn Any> {
+    fn event_type(&self) -> Option<&'static str> {
         None
     }
 }
