@@ -63,7 +63,7 @@ impl Function for Unnest {
 
     fn description(&self) -> &'static str {
         indoc! {"
-            Unnest an array field from an object to create an array of objects using that field; keeping all other fields.
+            Expand an array at the given path into one output value per element.
 
             Assigning the array result of this to `.` results in multiple events being emitted from `remap`. See the
             [`remap` transform docs](/docs/reference/configuration/transforms/remap/#emitting-multiple-log-events) for more details.
@@ -82,12 +82,6 @@ impl Function for Unnest {
 
     fn return_kind(&self) -> u16 {
         kind::ARRAY
-    }
-
-    fn return_rules(&self) -> &'static [&'static str] {
-        &[
-            "Returns an array of objects that matches the original object, but each with the specified path replaced with a single element from the original path.",
-        ]
     }
 
     fn parameters(&self) -> &'static [Parameter] {
@@ -120,6 +114,22 @@ impl Function for Unnest {
                 result: Ok(
                     r#"[{"hostname": "localhost", "event": {"messages": "message 1"}}, {"hostname": "localhost", "event": {"messages": "message 2"}}]"#,
                 ),
+            },
+            example! {
+                title: "Unnest at a positive index and overwrite a later entry",
+                source: indoc! {r#"
+                    . = {"batches": [["before"], [1, 2], ["after"]]}
+                    . = unnest(.batches[1])
+                "#},
+                result: Ok(r#"[{"batches": [["before"], 1]}, {"batches": [["before"], 2]}]"#),
+            },
+            example! {
+                title: "Unnest at a negative index and overwrite an earlier entry",
+                source: indoc! {r#"
+                    . = {"batches": [["before"], [1, 2], ["after"]]}
+                    . = unnest(.batches[-2])
+                "#},
+                result: Ok(r#"[{"batches": [1, ["after"]]}, {"batches": [2, ["after"]]}]"#),
             },
         ]
     }
