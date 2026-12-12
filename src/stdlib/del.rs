@@ -225,24 +225,31 @@ impl Expression for DelFn {
     fn type_info(&self, state: &state::TypeState) -> TypeInfo {
         let mut state = state.clone();
 
-        let return_type = self.query.apply_type_info(&mut state).impure();
-
+        // Resolve the constant `compact` value before applying any state changes.
         let compact: Option<bool> = self
             .compact
             .as_ref()
             .and_then(|compact| compact.resolve_constant(&state))
             .and_then(|compact| compact.as_boolean());
 
+        // The `compact` argument is evaluated at runtime, so it may itself
+        // change the type state.
+        if let Some(compact_expr) = &self.compact {
+            compact_expr.apply_type_info(&mut state);
+        }
+
+        let return_type = self.query.apply_type_info(&mut state).impure();
+
         if let Some(compact) = compact {
-            self.query.delete_type_def(&mut state.external, compact);
+            self.query.delete_type_def(&mut state, compact);
         } else {
-            let mut false_result = state.external.clone();
+            let mut false_result = state.clone();
             self.query.delete_type_def(&mut false_result, false);
 
-            let mut true_result = state.external.clone();
+            let mut true_result = state.clone();
             self.query.delete_type_def(&mut true_result, true);
 
-            state.external = false_result.merge(true_result);
+            state = false_result.merge(true_result);
         }
 
         TypeInfo::new(state, return_type)
@@ -317,5 +324,156 @@ mod tests {
                 .map_err(|e| format!("{:#}", anyhow::anyhow!(e)));
             assert_eq!(got, exp);
         }
+    }
+
+    #[track_caller]
+    fn assert_compile_error(source: &str) {
+        assert!(
+            crate::compiler::compile(source, &crate::stdlib::all()).is_err(),
+            "expected source to fail compilation:\n{source}"
+        );
+    }
+
+    #[track_caller]
+    fn run(source: &str) -> Value {
+        let program = crate::compiler::compile(source, &crate::stdlib::all())
+            .unwrap_or_else(|err| panic!("expected source to compile:\n{err:?}"))
+            .program;
+
+        let mut target = value!({});
+        let mut runtime_state = state::RuntimeState::default();
+        let tz = TimeZone::default();
+        let mut ctx = Context::new(&mut target, &mut runtime_state, &tz);
+
+        program
+            .resolve(&mut ctx)
+            .expect("source should resolve without error")
+    }
+
+    // Deleting a field from a local variable must update the local type state,
+    // so the deleted field reads back as `undefined`. Before the fix it kept
+    // its old `string` type, so `upcase` was considered infallible and the
+    // program compiled (then failed at runtime).
+    #[test]
+    fn del_local_field_is_fallible_after_deletion() {
+        assert_compile_error(indoc! {r#"
+            x = {"a": "b"}
+            del(x.a)
+            upcase(x.a)
+        "#});
+    }
+
+    #[test]
+    fn del_local_field_returns_removed_value() {
+        assert_eq!(
+            run(indoc! {r#"
+                x = {"a": "b"}
+                del(x.a)
+            "#}),
+            value!("b")
+        );
+    }
+
+    #[test]
+    fn del_local_field_reads_null_after_deletion() {
+        assert_eq!(
+            run(indoc! {r#"
+                x = {"a": "b"}
+                del(x.a)
+                x.a
+            "#}),
+            value!(null)
+        );
+    }
+
+    #[test]
+    fn del_local_field_array_index_updates_type_state() {
+        // Removing the only element leaves an empty array, so the index is
+        // undefined afterwards.
+        assert_compile_error(indoc! {r#"
+            x = ["a"]
+            del(x[0])
+            upcase(x[0])
+        "#});
+    }
+
+    #[test]
+    fn del_local_field_compact_true_updates_type_state() {
+        assert_eq!(
+            run(indoc! {r#"
+                x = {"a": {"b": "c"}}
+                del(x.a.b, true)
+                x.a
+            "#}),
+            value!(null)
+        );
+    }
+
+    #[test]
+    fn del_local_field_compact_false_updates_type_state() {
+        assert_eq!(
+            run(indoc! {r#"
+                x = {"a": {"b": "c"}}
+                del(x.a.b, false)
+                x.a
+            "#}),
+            value!({})
+        );
+    }
+
+    #[test]
+    fn del_local_field_dynamic_compact_updates_type_state() {
+        // `flag` is a non-constant boolean, so `del` takes the dynamic `compact`
+        // branch and merges the `false` and `true` results across the whole
+        // `TypeState`.
+        //
+        // `x.a.b` is removed in both branches, so it is `undefined` afterwards.
+        assert_compile_error(indoc! {r#"
+            x = {"a": {"b": "c"}}
+            flag = .flag == true
+            del(x.a.b, flag)
+            upcase(x.a.b)
+        "#});
+
+        // `x.a` is the union of `object` (`compact` false leaves an empty
+        // object) and `undefined` (`compact` true removes it). Only a genuine
+        // merge yields a kind that is neither exactly `object` (which would make
+        // `keys` infallible, so `??` would be an unnecessary coalesce) nor
+        // exactly `undefined` (which would be an invalid argument type), so
+        // `keys(x.a) ?? []` compiles only when the merge happened. It also
+        // confirms `del(x.a.b, flag)` itself compiles cleanly.
+        assert_eq!(
+            run(indoc! {r#"
+                x = {"a": {"b": "c"}}
+                flag = .flag == true
+                del(x.a.b, flag)
+                keys(x.a) ?? []
+            "#}),
+            value!([])
+        );
+    }
+
+    #[test]
+    fn del_local_field_empties_object() {
+        assert_eq!(
+            run(indoc! {r#"
+                x = {"a": "b"}
+                del(x.a)
+                x
+            "#}),
+            value!({})
+        );
+    }
+
+    #[test]
+    fn del_local_field_compacts_object() {
+        assert_eq!(
+            run(indoc! {r#"
+                x = {"a": {"b": "c"}, "d": "e"}
+                del(x.a.b, true)
+                x
+            "#}),
+            value!({ "d": "e" })
+        );
     }
 }
