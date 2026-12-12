@@ -1,6 +1,6 @@
 use crate::compiler::prelude::*;
-use lz4_flex::block::{decompress, decompress_size_prepended};
-use lz4_flex::frame::FrameDecoder;
+use lz4rip::block::{DecompressError, decompress};
+use lz4rip::frame::FrameDecoder;
 use std::io;
 
 static DEFAULT_BUF_SIZE: Value = Value::Integer(1_000_000);
@@ -136,7 +136,8 @@ fn is_lz4_frame(data: &[u8]) -> bool {
 
 fn decode_lz4_frame(compressed_data: &[u8], initial_capacity: usize) -> Resolved {
     let mut output_buffer = Vec::with_capacity(initial_capacity);
-    let mut decoder = FrameDecoder::new(std::io::Cursor::new(compressed_data));
+    // Decode the first frame and ignore anything after it.
+    let mut decoder = FrameDecoder::new(std::io::Cursor::new(compressed_data)).stop_at_frame_end();
 
     match io::copy(&mut decoder, &mut output_buffer) {
         Ok(_) => Ok(Value::Bytes(output_buffer.into())),
@@ -157,6 +158,14 @@ fn decode_lz4_block(compressed_data: &[u8], buf_size: usize, prepended_size: boo
         Ok(decompressed_data) => Ok(Value::Bytes(decompressed_data.into())),
         Err(e) => Err(format!("unable to decode value with lz4 block decoder: {e}").into()),
     }
+}
+
+/// Decodes the original size as a little-endian u32, then the block.
+fn decompress_size_prepended(data: &[u8]) -> Result<Vec<u8>, DecompressError> {
+    let (size, block) = data
+        .split_first_chunk::<4>()
+        .ok_or(DecompressError::ExpectedAnotherByte)?;
+    decompress(block, u32::from_le_bytes(*size) as usize)
 }
 
 #[cfg(test)]
@@ -198,6 +207,18 @@ mod tests {
 
     right_lz4_frame_grow_buffer_size_from_zero {
         args: func_args![value: value!(decode_base64("BCJNGGBAgiwAAIBUaGUgcXVpY2sgYnJvd24gZm94IGp1bXBzIG92ZXIgMTMgbGF6eSBkb2dzLgAAAAA=").as_bytes()), buf_size: value!(0), prepended_size: value!(false)],
+        want: Ok(value!(b"The quick brown fox jumps over 13 lazy dogs.")),
+        tdef: TypeDef::bytes().fallible(),
+    }
+
+    right_lz4_frame_decodes_first_frame_only {
+        args: func_args![value: value!([decode_base64("BCJNGGBAgiwAAIBUaGUgcXVpY2sgYnJvd24gZm94IGp1bXBzIG92ZXIgMTMgbGF6eSBkb2dzLgAAAAA="), decode_base64("BCJNGGBAgiwAAIBUaGUgcXVpY2sgYnJvd24gZm94IGp1bXBzIG92ZXIgMTMgbGF6eSBkb2dzLgAAAAA=")].concat().as_bytes())],
+        want: Ok(value!(b"The quick brown fox jumps over 13 lazy dogs.")),
+        tdef: TypeDef::bytes().fallible(),
+    }
+
+    right_lz4_frame_ignores_trailing_bytes {
+        args: func_args![value: value!([decode_base64("BCJNGGBAgiwAAIBUaGUgcXVpY2sgYnJvd24gZm94IGp1bXBzIG92ZXIgMTMgbGF6eSBkb2dzLgAAAAA="), b"xxxx".to_vec()].concat().as_bytes())],
         want: Ok(value!(b"The quick brown fox jumps over 13 lazy dogs.")),
         tdef: TypeDef::bytes().fallible(),
     }
