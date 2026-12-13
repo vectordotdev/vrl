@@ -32,11 +32,11 @@ fn compile_program(source: &str) -> Program {
 
 fn bench_resolve(c: &mut Criterion) {
     let mut group = c.benchmark_group("object_constant");
-    for &size in SIZES.iter() {
+    for &size in &SIZES {
         for (name, dynamic) in [("constant", false), ("mixed", true)] {
             let program = compile_program(&lookup_table_program(size, dynamic));
             let mut runtime = Runtime::default();
-            group.bench_with_input(BenchmarkId::new(name, size), &(), |b, _| {
+            group.bench_with_input(BenchmarkId::new(name, size), &(), |b, ()| {
                 b.iter_batched(
                     || TargetValue {
                         value: Value::from(btreemap! { "field" => 42 }),
@@ -51,7 +51,7 @@ fn bench_resolve(c: &mut Criterion) {
                         );
                     },
                     BatchSize::SmallInput,
-                )
+                );
             });
         }
     }
