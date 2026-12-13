@@ -62,7 +62,7 @@ impl Function for StripWhitespace {
     ) -> Compiled {
         let value = arguments.required("value");
 
-        Ok(StripWhitespaceFn { value }.as_expr())
+        Ok(StripWhitespaceFn { value }.into())
     }
 }
 

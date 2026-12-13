@@ -33,6 +33,10 @@ impl Object {
         }
     }
 
+    pub(crate) fn into_inner(self) -> BTreeMap<KeyString, Expr> {
+        self.inner
+    }
+
     /// Compute and cache the value if this object is structurally literal.
     ///
     /// Idempotent; call once the object is fully built. Two invariants must

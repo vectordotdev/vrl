@@ -140,7 +140,7 @@ impl Function for StartsWith {
             substring,
             case_sensitive,
         }
-        .as_expr())
+        .into())
     }
 }
 

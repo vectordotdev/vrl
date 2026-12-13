@@ -146,7 +146,7 @@ impl Function for FormatNumber {
             decimal_separator,
             grouping_separator,
         }
-        .as_expr())
+        .into())
     }
 
     fn examples(&self) -> &'static [Example] {
