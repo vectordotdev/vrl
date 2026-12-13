@@ -1,6 +1,9 @@
 //! Allocation cost of computing a program's final type information.
 //!
 //! Runs in its own test binary so the counting allocator wraps only these tests.
+
+#![cfg(feature = "compiler")]
+
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 use std::fmt::Write;
