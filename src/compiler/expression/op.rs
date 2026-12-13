@@ -6,7 +6,7 @@ use crate::compiler::{
     Context, Expression, ExpressionError, TypeDef,
     expression::{self, Expr, Resolved},
     parser::{Node, ast},
-    value::{ValueError, VrlValueArithmetic},
+    value::ValueError,
 };
 use crate::diagnostic::{DiagnosticMessage, Label, Note, Span, Urls};
 use crate::value::Value;
@@ -164,10 +164,10 @@ impl Expression for Op {
             Sub => lhs.try_sub(rhs),
             Eq => Ok(lhs.eq_lossy(&rhs).into()),
             Ne => Ok((!lhs.eq_lossy(&rhs)).into()),
-            Gt => lhs.try_gt(rhs),
-            Ge => lhs.try_ge(rhs),
-            Lt => lhs.try_lt(rhs),
-            Le => lhs.try_le(rhs),
+            Gt => lhs.try_gt(&rhs),
+            Ge => lhs.try_ge(&rhs),
+            Lt => lhs.try_lt(&rhs),
+            Le => lhs.try_le(&rhs),
             Merge => lhs.try_merge(rhs),
             And | Or | Err => unreachable!(),
         }
@@ -198,11 +198,10 @@ impl Expression for Op {
     fn type_info(&self, state: &TypeState) -> TypeInfo {
         use crate::value::Kind as K;
         use ast::Opcode::{Add, And, Div, Eq, Err, Ge, Gt, Le, Lt, Merge, Mul, Ne, Or, Sub};
-        let original_state = state.clone();
+        let lhs_value = self.lhs.resolve_constant(state);
 
         let mut state = state.clone();
         let mut lhs_def = self.lhs.apply_type_info(&mut state);
-        let lhs_value = self.lhs.resolve_constant(&original_state);
 
         // TODO: this is incorrect, but matches the existing behavior of the compiler
         // see: https://github.com/vectordotdev/vector/issues/13789

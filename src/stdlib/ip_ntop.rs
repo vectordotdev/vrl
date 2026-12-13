@@ -86,7 +86,7 @@ For IPv6 addresses, it must be 16 bytes (128 bits) long.",
     ) -> Compiled {
         let value = arguments.required("value");
 
-        Ok(IpNtopFn { value }.as_expr())
+        Ok(IpNtopFn { value }.into())
     }
 }
 

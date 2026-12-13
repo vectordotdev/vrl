@@ -17,7 +17,7 @@ fn encode_csv(value: Value, delimiter: Value) -> Resolved {
     let value_array = value
         .try_array()?
         .into_iter()
-        .map(VrlValueConvert::try_bytes)
+        .map(Value::try_bytes)
         .collect::<Result<Vec<Bytes>, ValueError>>()?;
 
     // When empty array, return empty string directly.
@@ -115,7 +115,7 @@ impl Function for EncodeCsv {
         let value = arguments.required("value");
         let delimiter = arguments.optional("delimiter");
 
-        Ok(EncodeCsvFn { value, delimiter }.as_expr())
+        Ok(EncodeCsvFn { value, delimiter }.into())
     }
 
     fn parameters(&self) -> &'static [Parameter] {

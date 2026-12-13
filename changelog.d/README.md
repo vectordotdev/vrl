@@ -45,6 +45,7 @@ Filename rules:
 - deprecation: A change that is introducing a deprecation.
 - feature: A change that is introducing a new feature.
 - enhancement: A change that is enhancing existing functionality in a user perceivable way.
+- perf: A change that improves performance without changing behavior.
 - fix: A change that is fixing a bug.
 
 #### Fragment contents
@@ -55,6 +56,11 @@ Breaking fragments follow the structured format in [Breaking changes](#breaking-
 
 As an example, separating content with markdown header syntax should be avoided, as that will render
 as a heading in the main changelog and not the list. Instead, separate content with newlines.
+
+Authors and AI agents should lead with what changes for users in one or two sentences.
+Name the affected VRL function, argument, or usage pattern. Leave out internal details
+such as Rust types and helper names. For performance changes, say what got faster or used
+fewer resources and which workload showed the improvement.
 
 #### Authors
 
@@ -78,6 +84,7 @@ authors: username1 username2
 
 Breaking fragments (`*.breaking.md`) use the same format as
 [Vector's breaking fragments](https://github.com/vectordotdev/vector/blob/master/changelog.d/README.md#breaking).
+Explain what changes for existing programs and what users need to do when upgrading.
 
 ## Example
 

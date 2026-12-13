@@ -244,7 +244,7 @@ The value should match the one used during encryption."),
             key,
             iv,
         }
-        .as_expr())
+        .into())
     }
 }
 

@@ -67,7 +67,7 @@ impl Function for TypeDef {
     ) -> Compiled {
         let value = arguments.required("value");
         let type_def = value.type_def(state);
-        Ok(TypeDefFn { type_def }.as_expr())
+        Ok(TypeDefFn { type_def }.into())
     }
 }
 

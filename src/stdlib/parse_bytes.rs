@@ -224,7 +224,7 @@ impl Function for ParseBytes {
             .try_bytes()
             .expect("base not bytes");
 
-        Ok(ParseBytesFn { value, unit, base }.as_expr())
+        Ok(ParseBytesFn { value, unit, base }.into())
     }
 
     fn parameters(&self) -> &'static [Parameter] {

@@ -70,6 +70,13 @@ pub trait Target: std::fmt::Debug + SecretTarget {
         path: &OwnedTargetPath,
         compact: bool,
     ) -> Result<Option<Value>, String>;
+
+    /// Returns the event type reported by the embedder, if available.
+    ///
+    /// Defaults to `None`.
+    fn event_type(&self) -> Option<&'static str> {
+        None
+    }
 }
 
 /// The Secret trait defines methods for managing secret data associated with a [`Target`] struct.

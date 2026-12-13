@@ -70,7 +70,7 @@ impl Function for IsFloat {
     ) -> Compiled {
         let value = arguments.required("value");
 
-        Ok(IsFloatFn { value }.as_expr())
+        Ok(IsFloatFn { value }.into())
     }
 }
 
