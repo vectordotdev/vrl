@@ -366,8 +366,8 @@ impl Expression for Assignment {
         TypeInfo::new(state, result)
     }
 
-    /// Mutate `state` in place. The default `apply_type_info` clones via `type_info`;
-    /// assignments are dense in remap programs so avoid that full `TypeState` clone.
+    /// Writes the assignment's types into `state` in place, without cloning it, so a block
+    /// of assignments reuses the same type state between writes.
     fn apply_type_info(&self, state: &mut TypeState) -> TypeDef {
         self.variant.apply_type_info(state)
     }
