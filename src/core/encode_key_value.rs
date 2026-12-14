@@ -56,7 +56,7 @@ pub fn to_string<'a, V: Serialize + 'a>(
                 output.push_str(field_delimiter);
             }
             (Some(value), _) => {
-                encode_field(&mut output, field, &value.to_string(), key_value_delimiter);
+                encode_field(&mut output, field, &value, key_value_delimiter);
                 output.push_str(field_delimiter);
             }
         }
@@ -70,7 +70,7 @@ pub fn to_string<'a, V: Serialize + 'a>(
                 output.push_str(field_delimiter);
             }
             (_, _) => {
-                encode_field(&mut output, key, &value.to_string(), key_value_delimiter);
+                encode_field(&mut output, key, value, key_value_delimiter);
                 output.push_str(field_delimiter);
             }
         }
@@ -94,10 +94,14 @@ fn flatten<'a>(
     Ok(map)
 }
 
-fn encode_field(output: &mut String, key: &str, value: &str, key_value_delimiter: &str) {
+fn encode_field(output: &mut String, key: &str, value: &Data, key_value_delimiter: &str) {
     encode_string(output, key);
     output.push_str(key_value_delimiter);
-    encode_string(output, value);
+    match value {
+        // A string field is already a string: encode it without copying it first.
+        Data::String(value) => encode_string(output, value),
+        value => encode_string(output, &value.to_string()),
+    }
 }
 
 fn encode_string(output: &mut String, str: &str) {
@@ -109,13 +113,18 @@ fn encode_string(output: &mut String, str: &str) {
         output.write_char('"').unwrap();
     }
 
-    for c in str.chars() {
-        match c {
-            '\\' => output.push_str(r"\\"),
-            '"' => output.push_str(r#"\""#),
-            '\n' => output.push_str(r"\\n"),
-            _ => output.push(c),
+    if str.contains(['\\', '"', '\n']) {
+        for c in str.chars() {
+            match c {
+                '\\' => output.push_str(r"\\"),
+                '"' => output.push_str(r#"\""#),
+                '\n' => output.push_str(r"\\n"),
+                _ => output.push(c),
+            }
         }
+    } else {
+        // Nothing to escape: copy the whole string at once.
+        output.push_str(str);
     }
 
     if needs_quoting {
