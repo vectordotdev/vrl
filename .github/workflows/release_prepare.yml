@@ -12,10 +12,6 @@ on:
         required: true
         default: minor
         type: string
-      issue:
-        description: Release issue URL to link in the PR (optional)
-        required: false
-        type: string
 
 permissions:
   contents: read
@@ -63,9 +59,7 @@ jobs:
           echo "version=${version}" >> "$GITHUB_OUTPUT"
 
       - name: Write release PR body
-        env:
-          ISSUE: ${{ inputs.issue }}
-        run: cargo run -q -p release -- pr-body --issue "$ISSUE" > "$RUNNER_TEMP/release-pr-body.md"
+        run: cargo run -q -p release -- pr-body > "$RUNNER_TEMP/release-pr-body.md"
 
       - name: Package prepared changes
         env:
