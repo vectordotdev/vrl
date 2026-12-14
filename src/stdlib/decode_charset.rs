@@ -78,7 +78,7 @@ impl Function for DecodeCharset {
             value,
             from_charset,
         }
-        .as_expr())
+        .into())
     }
 }
 

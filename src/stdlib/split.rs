@@ -113,7 +113,7 @@ impl Function for Split {
             pattern,
             limit,
         }
-        .as_expr())
+        .into())
     }
 }
 

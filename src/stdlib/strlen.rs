@@ -54,7 +54,7 @@ impl Function for Strlen {
     ) -> Compiled {
         let value = arguments.required("value");
 
-        Ok(StrlenFn { value }.as_expr())
+        Ok(StrlenFn { value }.into())
     }
 }
 

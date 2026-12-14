@@ -1,10 +1,3 @@
-use crate::value::Value;
-use chrono::{TimeZone, Utc};
-use ordered_float::NotNan;
-use regex::Regex;
-
-use crate::value;
-
 pub const BYTES: u16 = 1 << 1;
 pub const INTEGER: u16 = 1 << 2;
 pub const FLOAT: u16 = 1 << 3;
@@ -26,67 +19,16 @@ pub use crate::value::{
     kind::{Collection, Field, Index, get, insert, merge, remove},
 };
 
-pub trait DefaultValue {
-    /// Returns the default [`Value`] for a given [`Kind`].
-    ///
-    /// If the kind is unknown (or inexact), `null` is returned as the default
-    /// value.
-    ///
-    /// These are (somewhat) arbitrary values that mostly shouldn't be used, but
-    /// are particularly useful for the "infallible assignment" expression,
-    /// where the `ok` value is set to the default value kind if the expression
-    /// results in an error.
-    fn default_value(&self) -> Value;
-}
-
-impl DefaultValue for Kind {
-    fn default_value(&self) -> Value {
-        if self.is_bytes() {
-            return value!("");
-        }
-
-        if self.is_integer() {
-            return value!(0_i64);
-        }
-
-        if self.is_float() {
-            return value!(NotNan::new(0.0).unwrap());
-        }
-
-        if self.is_boolean() {
-            return value!(false);
-        }
-
-        if self.is_timestamp() {
-            return Utc
-                .timestamp_opt(0, 0)
-                .single()
-                .expect("invalid timestamp")
-                .into();
-        }
-
-        if self.is_regex() {
-            #[allow(clippy::trivial_regex)]
-            return Regex::new("").unwrap().into();
-        }
-
-        if self.is_array() {
-            return value!([]);
-        }
-
-        if self.is_object() {
-            return value!({});
-        }
-
-        Value::Null
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use std::collections::{BTreeMap, HashMap};
 
-    use super::*;
+    use chrono::Utc;
+    use ordered_float::NotNan;
+    use regex::Regex;
+
+    use super::Kind;
+    use crate::{value, value::Value};
 
     #[test]
     fn test_from_value() {

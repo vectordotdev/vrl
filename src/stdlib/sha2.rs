@@ -142,7 +142,7 @@ impl Function for Sha2 {
                 sha2_hex(&bytes, &variant),
             )))
         } else {
-            Ok(Sha2Fn { value, variant }.as_expr())
+            Ok(Sha2Fn { value, variant }.into())
         }
     }
 }

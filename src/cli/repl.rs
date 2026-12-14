@@ -601,7 +601,7 @@ mod tests {
                 _ctx: &mut FunctionCompileContext,
                 _arguments: ArgumentList,
             ) -> Compiled {
-                Ok(OnceFn {}.as_expr())
+                Ok(OnceFn {}.into())
             }
 
             fn examples(&self) -> &'static [Example] {

@@ -63,7 +63,7 @@ impl Function for EncodeLogfmt {
             field_delimiter,
             flatten_boolean,
         }
-        .as_expr())
+        .into())
     }
 
     fn examples(&self) -> &'static [Example] {

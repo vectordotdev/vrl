@@ -115,7 +115,7 @@ impl Function for EncodeCsv {
         let value = arguments.required("value");
         let delimiter = arguments.optional("delimiter");
 
-        Ok(EncodeCsvFn { value, delimiter }.as_expr())
+        Ok(EncodeCsvFn { value, delimiter }.into())
     }
 
     fn parameters(&self) -> &'static [Parameter] {

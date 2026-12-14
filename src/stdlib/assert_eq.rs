@@ -49,6 +49,10 @@ impl Function for AssertEq {
         false
     }
 
+    fn warn_on_unused_result(&self) -> bool {
+        false
+    }
+
     fn parameters(&self) -> &'static [Parameter] {
         const PARAMETERS: &[Parameter] = &[
             Parameter::required(
@@ -109,7 +113,7 @@ below for a fully formed log message sample.",
             right,
             message,
         }
-        .as_expr())
+        .into())
     }
 }
 

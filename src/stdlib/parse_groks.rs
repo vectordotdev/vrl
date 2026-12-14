@@ -302,7 +302,7 @@ impl Function for ParseGroks {
         )
         .map_err(|e| Box::new(Error::InvalidGrokPattern(e)) as Box<dyn DiagnosticMessage>)?;
 
-        Ok(ParseGroksFn { value, grok_rules }.as_expr())
+        Ok(ParseGroksFn { value, grok_rules }.into())
     }
 
     #[cfg(target_arch = "wasm32")]
@@ -316,7 +316,7 @@ impl Function for ParseGroks {
             ctx.span(),
             TypeDef::object(Collection::any()).fallible(),
         )
-        .as_expr())
+        .into())
     }
 }
 

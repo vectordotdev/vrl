@@ -144,7 +144,7 @@ impl Function for MapKeys {
             recursive,
             closure,
         }
-        .as_expr())
+        .into())
     }
 
     fn closure(&self) -> Option<closure::Definition> {

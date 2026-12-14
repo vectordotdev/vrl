@@ -4,6 +4,45 @@ Changelog is generated from fragments in `changelog.d/` by the `release` crate.
 
 <!-- changelog start -->
 
+## [0.41.0 (2026-12-14)](https://github.com/vectordotdev/vrl/releases/tag/v0.41.0)
+
+### New Features
+
+- Added a `parse_ddtags` function that parses Datadog tag strings (comma-separated `key:value` pairs) into objects. The `multivalue` parameter controls duplicate key handling.
+
+  *Thanks to [Mk555](https://github.com/Mk555) for contributing PR [#2084](https://github.com/vectordotdev/vrl/pull/2084)!*
+- Added `Value::estimated_json_encoded_size`. Objects cache their size, so re-estimating after a small change only walks the objects that changed.
+
+  *Thanks to [gwenaskell](https://github.com/gwenaskell) for contributing PR [#2111](https://github.com/vectordotdev/vrl/pull/2111)!*
+
+### Enhancements
+
+- `parse_timestamp` now accepts an array of formats in `format` and returns the result of the first one that matches.
+
+  *Thanks to [sainad2222](https://github.com/sainad2222) for contributing PR [#2036](https://github.com/vectordotdev/vrl/pull/2036)!*
+
+### Performance Improvements
+
+- Formatting a path field no longer runs a regex to decide whether the field needs quotes. This removes regex cache-pool contention when paths are formatted from many threads at once.
+
+  *Thanks to [gwenaskell](https://github.com/gwenaskell) for contributing PRs [#2097](https://github.com/vectordotdev/vrl/pull/2097), [#2085](https://github.com/vectordotdev/vrl/pull/2085)!*
+- Improved `Value::Timestamp` RFC 3339 rendering performance across serialization, formatting, and string conversion.
+
+  *Thanks to [thomasqueirozb](https://github.com/thomasqueirozb) for contributing PR [#2091](https://github.com/vectordotdev/vrl/pull/2091)!*
+- Optimized the `unnest` stdlib function to avoid redundant full-root clones on error, empty-array, root-path, and owned-target paths, reuse the base object for the final element, and overwrite pure-field paths in place instead of pruning and reinserting on each output element.
+
+  *Thanks to [jimmystewpot](https://github.com/jimmystewpot) for contributing PR [#2076](https://github.com/vectordotdev/vrl/pull/2076)!*
+- `match_datadog_query` now evaluates some attribute and tag wildcard patterns faster, including `*foo` and `*foo*`. Match results stay the same.
+
+  *Thanks to [gwenaskell](https://github.com/gwenaskell) for contributing PRs [#2097](https://github.com/vectordotdev/vrl/pull/2097), [#2086](https://github.com/vectordotdev/vrl/pull/2086)!*
+
+### Fixes
+
+- VRL now names the correct operator when `>`, `<`, or `<=` fails on incompatible operands.
+
+  *Thanks to [pront](https://github.com/pront) for contributing PR [#2114](https://github.com/vectordotdev/vrl/pull/2114)!*
+
+
 ## [0.40.0 (2026-11-30)](https://github.com/vectordotdev/vrl/releases/tag/v0.40.0)
 
 ### Enhancements

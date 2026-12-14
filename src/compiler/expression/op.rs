@@ -6,7 +6,7 @@ use crate::compiler::{
     Context, Expression, ExpressionError, TypeDef,
     expression::{self, Expr, Resolved},
     parser::{Node, ast},
-    value::{ValueError, VrlValueArithmetic},
+    value::ValueError,
 };
 use crate::diagnostic::{DiagnosticMessage, Label, Note, Span, Urls};
 use crate::value::Value;
@@ -164,10 +164,10 @@ impl Expression for Op {
             Sub => lhs.try_sub(rhs),
             Eq => Ok(lhs.eq_lossy(&rhs).into()),
             Ne => Ok((!lhs.eq_lossy(&rhs)).into()),
-            Gt => lhs.try_gt(rhs),
-            Ge => lhs.try_ge(rhs),
-            Lt => lhs.try_lt(rhs),
-            Le => lhs.try_le(rhs),
+            Gt => lhs.try_gt(&rhs),
+            Ge => lhs.try_ge(&rhs),
+            Lt => lhs.try_lt(&rhs),
+            Le => lhs.try_le(&rhs),
             Merge => lhs.try_merge(rhs),
             And | Or | Err => unreachable!(),
         }
