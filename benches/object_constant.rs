@@ -1,7 +1,4 @@
-//! Benchmarks for object literal resolution: structurally-constant lookup
-//! tables resolve from the compile-time cache, mixed objects (one dynamic
-//! entry) take the per-entry path. Run on both sides of the cache change
-//! to compare.
+//! Benchmark for resolving constant lookup tables against mixed objects.
 use std::hint::black_box;
 
 use criterion::{BatchSize, BenchmarkId, Criterion, criterion_group, criterion_main};
@@ -12,8 +9,6 @@ use vrl::value::{Secrets, Value};
 
 const SIZES: [usize; 4] = [8, 32, 128, 512];
 
-/// A program assigning an object literal of `size` entries, optionally with
-/// one dynamic entry, then returning it — the remap lookup-table pattern.
 fn lookup_table_program(size: usize, dynamic: bool) -> String {
     let mut entries = (0..size)
         .map(|i| format!(r#""key_{i:04}": {i}"#))

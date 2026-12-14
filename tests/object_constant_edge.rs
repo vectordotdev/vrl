@@ -1,7 +1,5 @@
-//! Edge-case tests for the constant object literal cache.
-//!
-//! Every test must behave identically to the uncached resolve path.
-//! Run on both patched and unpatched vrl to compare semantics.
+//! Edge-case tests for the constant object literal cache. Every test must
+//! behave identically to the uncached resolve path.
 
 use vrl::btreemap;
 use vrl::compiler::{TargetValue, TimeZone, compile, runtime::Runtime};
@@ -22,8 +20,7 @@ fn run(source: &str, event: Value) -> Value {
         .unwrap_or_else(|e| panic!("program resolves: {e:?}"))
 }
 
-/// Variable reassigned inside a conditional branch: the object built from the
-/// variable must follow the runtime value, not a compile-time snapshot.
+/// A variable reassigned in a branch is read at runtime, not at compile time.
 #[test]
 fn variable_changed_in_branch() {
     let source = r#"
@@ -139,8 +136,7 @@ fn constant_op_inside_literal() {
     assert_eq!(res, Value::from(btreemap! { "x" => 3, "y" => 6 }));
 }
 
-/// Fallible constant arithmetic (div by zero) must not be cached to a wrong
-/// value; the runtime error path must be preserved.
+/// Fallible constant arithmetic (`1/0`) keeps its runtime error path.
 #[test]
 fn fallible_constant_op_not_cached() {
     let source = r#"
@@ -185,8 +181,7 @@ fn del_on_constant_literal() {
     assert_eq!(res, Value::from(btreemap! { "x" => 1 }));
 }
 
-/// Literal used as a function argument then mutated by that function
-/// (set! semantics): the cached literal must not be affected across runs.
+/// A cached literal passed to a mutating function (`set!`) is unaffected.
 #[test]
 fn literal_passed_to_mutation_function() {
     let source = r#"
@@ -235,9 +230,7 @@ fn constant_literal_inside_closure() {
     assert_eq!(res, Value::from(vec![Value::from(1), Value::from(1)]));
 }
 
-/// Regression guard for `vectordotdev/vrl#1799` semantics: an object entry that
-/// runs side effects mutating a variable must be observed by later entries.
-/// The constant cache must not freeze variable-based entries at compile time.
+/// Regression guard for #1799: side effects in one entry are seen by later ones.
 #[test]
 fn side_effect_in_object_observed_by_later_entries() {
     let source = r#"
@@ -246,8 +239,7 @@ fn side_effect_in_object_observed_by_later_entries() {
         obj
     "#;
     let res = run(source, Value::from(btreemap! {}));
-    // entries resolve in BTreeMap key order: "a" runs first (sets pat="bar"),
-    // then "b" must observe the runtime value "bar", not the frozen "foo".
+    // "a" runs first (BTreeMap order) and sets pat="bar"; "b" must see it.
     assert_eq!(
         res,
         Value::from(btreemap! { "a" => Value::from("side"), "b" => Value::from("bar") })

@@ -17,8 +17,7 @@ fn run(source: &str, event: Value) -> Value {
         .expect("program resolves")
 }
 
-/// A fully-constant object literal must resolve to the same value whether or
-/// not it was constant-cached at compile time.
+/// A constant object literal resolves to the same value, cached or not.
 #[test]
 fn constant_object_literal_resolves() {
     let source = r#"
@@ -29,8 +28,7 @@ fn constant_object_literal_resolves() {
     assert_eq!(result, Value::from(9));
 }
 
-/// Object literals mixing constant and dynamic values must not use the
-/// constant fast path, but still resolve correctly.
+/// Mixed constant/dynamic literals resolve correctly, without the fast path.
 #[test]
 fn mixed_object_literal_resolves() {
     let source = r#"
@@ -45,8 +43,7 @@ fn mixed_object_literal_resolves() {
     );
 }
 
-/// Repeated resolution of the same program must yield identical results
-/// (guards the cached value being cloned, not moved).
+/// Resolving the same program repeatedly yields identical results.
 #[test]
 fn constant_object_literal_resolves_repeatedly() {
     let source = r#"

@@ -13,14 +13,8 @@ use crate::{
 #[derive(Debug, Clone)]
 pub struct Object {
     inner: BTreeMap<KeyString, Expr>,
-    /// Pre-computed value if this object is a *structural* literal (nested
-    /// literals only), cloned wholesale on resolve. Not
-    /// `Expression::resolve_constant`: that can fold variables from
-    /// compile-time state, which is unsound (vectordotdev/vrl#1799).
-    ///
-    /// The entry tree is kept alongside the cache (for `Display`, type
-    /// checking and `resolve_constant`), so a cached object stores its
-    /// literal data twice — bounded by program size, not per-event.
+    /// Pre-computed value of a structurally literal object, cloned on resolve.
+    /// Not `resolve_constant`, which can fold variables unsoundly (#1799).
     constant: Option<Value>,
 }
 
@@ -37,14 +31,7 @@ impl Object {
         self.inner
     }
 
-    /// Compute and cache the value if this object is structurally literal.
-    ///
-    /// Idempotent; call once the object is fully built. Two invariants must
-    /// hold: nested object expressions already had their cache computed
-    /// (the compiler builds objects bottom-up, so an inner literal object
-    /// can be reused instead of re-derived), and the entries of a cached
-    /// object are never mutated afterwards — the cache would diverge from
-    /// the tree.
+    /// Cache the value if this object is structurally literal.
     #[must_use]
     pub fn with_constant(mut self) -> Self {
         if self.constant.is_some() {
@@ -52,17 +39,13 @@ impl Object {
         }
         let value = self.structural_literal_value();
         if value.is_some() {
-            // The parent cache holds every descendant value; store subtrees once.
+            // The parent cache already holds every descendant value.
             self.drop_descendant_constants();
         }
         self.constant = value;
         self
     }
 
-    /// Build the constant value from structurally literal expressions only.
-    ///
-    /// Eligibility is checked before materializing the map, so an object
-    /// with a dynamic entry does not pay for partial map construction.
     fn structural_literal_value(&self) -> Option<Value> {
         if !self.inner.values().all(is_structural_literal) {
             return None;
@@ -74,7 +57,6 @@ impl Object {
             .map(Value::Object)
     }
 
-    /// Drop descendant caches once the parent cache is built from them.
     fn drop_descendant_constants(&mut self) {
         for expr in self.inner.values_mut() {
             drop_expr_constant(expr);
@@ -82,8 +64,7 @@ impl Object {
     }
 }
 
-/// Whether `literal_expr_value` returns `Some` for this expression; keep
-/// in sync with it. Cheap tree predicate, no values materialized.
+/// Whether `literal_expr_value` returns `Some`; keep the two in sync.
 fn is_structural_literal(expr: &Expr) -> bool {
     match expr {
         Expr::Literal(_) => true,
@@ -98,13 +79,10 @@ fn is_structural_literal(expr: &Expr) -> bool {
     }
 }
 
-/// Resolve the value of an expression if it is a structural literal
-/// (literals and nested object/array/group containers thereof).
 fn literal_expr_value(expr: &Expr) -> Option<Value> {
     match expr {
         Expr::Literal(literal) => Some(literal.to_value()),
         Expr::Container(container) => match &container.variant {
-            // Nested objects computed their cache in `compile_object`; reuse it.
             container::Variant::Object(object) => object.constant.clone(),
             container::Variant::Array(array) => array
                 .iter()
@@ -118,7 +96,6 @@ fn literal_expr_value(expr: &Expr) -> Option<Value> {
     }
 }
 
-/// Recursively drop descendant caches through objects, arrays and groups.
 fn drop_expr_constant(expr: &mut Expr) {
     if let Expr::Container(container) = expr {
         match &mut container.variant {
@@ -150,9 +127,7 @@ impl Deref for Object {
 
 impl PartialEq for Object {
     fn eq(&self, other: &Self) -> bool {
-        // Equality is structural: the constant cache is an optimization
-        // detail and must not affect it (the same tree compares equal
-        // whether its cache was built or pruned by an ancestor).
+        // Structural: the cache must not affect equality.
         self.inner == other.inner
     }
 }
@@ -160,8 +135,7 @@ impl PartialEq for Object {
 impl Expression for Object {
     fn resolve(&self, ctx: &mut Context) -> Resolved {
         if let Some(value) = &self.constant {
-            // Keep cooperative interruption: the uncached path checkpoints
-            // per entry; an empty object must not gain an extra one.
+            // Keep cooperative interruption; empty objects add no extra checkpoint.
             if !self.inner.is_empty() {
                 ctx.checkpoint()?;
             }
