@@ -49,6 +49,10 @@ impl Function for Contains {
         PARAMETERS
     }
 
+    fn evaluates_arguments_in_order(&self) -> bool {
+        true
+    }
+
     fn compile(
         &self,
         _state: &state::TypeState,

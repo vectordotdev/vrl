@@ -252,6 +252,38 @@ mod execution_control_tests {
     }
 
     #[test]
+    fn legacy_error_recovery() {
+        for (jump, message) in [(r#"abort "stop""#, "stop"), ("return 4", "return")] {
+            let fallible = format!(r#"if true {{ {jump} }} else {{ parse_int("1") }}"#);
+            for (source, expected) in [
+                (format!("{{ {fallible} }} ?? 7"), Value::from(7)),
+                (format!("_, err = {fallible}\nerr"), Value::from(message)),
+                (format!(".ok, .err = {fallible}"), Value::from(message)),
+            ] {
+                let mut runtime = Runtime::default();
+                let program = compile(&source);
+                assert_eq!(
+                    runtime.resolve(&mut target(), &program, &TimeZone::default()),
+                    Ok(expected),
+                    "{source}"
+                );
+            }
+
+            let mut runtime = Runtime::default();
+            let program = compile(&format!("false || {{ {jump} }}"));
+            let result = runtime.resolve(&mut target(), &program, &TimeZone::default());
+            assert!(
+                matches!(
+                    &result,
+                    Err(Terminate::Error(error))
+                        if error.to_string() == format!("can't apply an OR to these types - {message}")
+                ),
+                "{jump}: {result:?}"
+            );
+        }
+    }
+
+    #[test]
     fn resolve_without_control_preserves_existing_api() {
         let program = compile("1 + 2");
         let mut target = target();

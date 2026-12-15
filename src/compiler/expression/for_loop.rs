@@ -435,13 +435,19 @@ impl LoopFlow {
         self
     }
 
+    fn catch_return(mut self) -> Self {
+        self.error_state = merge_opt_state(self.error_state, self.return_state.take());
+        *self.result.returns_mut() = Kind::never();
+        self
+    }
+
     fn diverge_abort(self) -> Self {
         Self {
             normal: None,
             break_state: self.break_state,
             continue_state: self.continue_state,
             return_state: self.return_state,
-            error_state: self.error_state,
+            error_state: merge_opt_state(self.error_state, self.normal),
             result: TypeDef::never()
                 .maybe_fallible(self.result.is_fallible())
                 .with_returns(self.result.returns().clone()),
@@ -555,12 +561,22 @@ pub(crate) fn expr_contains_for(expr: &Expr) -> bool {
     expr_matches_control_flow(expr, true, false)
 }
 
-fn expr_needs_loop_eval(expr: &Expr) -> bool {
+pub(crate) fn expr_needs_loop_eval(expr: &Expr) -> bool {
     expr_matches_control_flow(expr, true, true)
 }
 
 fn expr_matches_control_flow(expr: &Expr, include_nested_for: bool, include_exits: bool) -> bool {
-    use crate::compiler::expression::{container::Variant, query::Target, unary};
+    use crate::compiler::expression::{FunctionCall, container::Variant, query::Target, unary};
+
+    let call_matches_control_flow = |call: &FunctionCall| {
+        (include_exits
+            && call
+                .closure()
+                .is_some_and(|closure| LoopFootprint::for_closure(closure).may_abort))
+            || call.arguments().iter().any(|arg| {
+                expr_matches_control_flow(arg.inner().expr(), include_nested_for, include_exits)
+            })
+    };
 
     match expr {
         Expr::Break(_) | Expr::Continue(_) => include_exits,
@@ -583,12 +599,9 @@ fn expr_matches_control_flow(expr: &Expr, include_nested_for: bool, include_exit
                 || expr_matches_control_flow(&for_expr.iterable, false, include_exits)
         }
         Expr::Literal(_) | Expr::Variable(_) | Expr::Noop(_) => false,
-        // Function arguments cannot `break`/`continue` an enclosing `for` loop, but they can
-        // `abort`, `return`, or contain a nested `for` loop. Closures are excluded because their
-        // bodies execute lazily and are not evaluated into the outer `TypeState`.
-        Expr::FunctionCall(call) => call.arguments().iter().any(|arg| {
-            expr_matches_control_flow(arg.inner().expr(), include_nested_for, include_exits)
-        }),
+        // Arguments can abort, return, or contain a nested loop. An abort from a
+        // callback can also reach a handler around the call.
+        Expr::FunctionCall(call) => call_matches_control_flow(call),
         Expr::Container(container) => match &container.variant {
             Variant::Group(group) => {
                 expr_matches_control_flow(group.inner_expr(), include_nested_for, include_exits)
@@ -623,20 +636,22 @@ fn expr_matches_control_flow(expr: &Expr, include_nested_for: bool, include_exit
                 })
         }
         Expr::Op(op) => {
-            expr_matches_control_flow(&op.lhs, include_nested_for, include_exits)
+            (include_nested_for && include_exits && op.opcode == ast::Opcode::Err)
+                || expr_matches_control_flow(&op.lhs, include_nested_for, include_exits)
                 || expr_matches_control_flow(&op.rhs, include_nested_for, include_exits)
         }
         Expr::Assignment(assignment) => match assignment.variant() {
-            crate::compiler::expression::assignment::Variant::Single { expr, .. }
-            | crate::compiler::expression::assignment::Variant::Infallible { expr, .. } => {
+            crate::compiler::expression::assignment::Variant::Single { expr, .. } => {
                 expr_matches_control_flow(expr, include_nested_for, include_exits)
+            }
+            crate::compiler::expression::assignment::Variant::Infallible { expr, .. } => {
+                (include_nested_for && include_exits)
+                    || expr_matches_control_flow(expr, include_nested_for, include_exits)
             }
         },
         Expr::Query(query) => match query.target() {
             Target::Internal(_) | Target::External(_) => false,
-            Target::FunctionCall(call) => call.arguments().iter().any(|arg| {
-                expr_matches_control_flow(arg.inner().expr(), include_nested_for, include_exits)
-            }),
+            Target::FunctionCall(call) => call_matches_control_flow(call),
             Target::Container(container) => expr_matches_control_flow(
                 &Expr::Container(container.clone()),
                 include_nested_for,
@@ -651,6 +666,51 @@ fn expr_matches_control_flow(expr: &Expr, include_nested_for: bool, include_exit
     }
 }
 
+fn eval_loop_sequence(
+    exprs: &[Expr],
+    state: &TypeState,
+    ctx: &mut LoopEvalContext,
+    track_errors: bool,
+    reset_per_expr: bool,
+) -> LoopFlow {
+    let mut seq = LoopFlowSeq::new(state);
+    let mut result = TypeDef::null();
+    let mut after_never_expression = false;
+
+    for expr in exprs {
+        if reset_per_expr {
+            ctx.reset();
+        }
+        let Some(expr_result) = seq.step_with_ctx(expr, !after_never_expression, ctx, track_errors)
+        else {
+            break;
+        };
+        if expr_result.is_never() {
+            after_never_expression = true;
+        }
+        result = expr_result;
+    }
+    seq.finish(result)
+}
+
+pub(crate) fn program_type_info(block: &Block, state: &TypeState) -> TypeInfo {
+    if !block.exprs().iter().any(expr_contains_for) {
+        return block.type_info(state);
+    }
+
+    // Give independent root expressions their own loop analysis budget.
+    let flow = eval_loop_sequence(
+        block.exprs(),
+        state,
+        &mut LoopEvalContext::new(),
+        false,
+        true,
+    );
+    let final_state = merge_opt_state(flow.normal, flow.return_state)
+        .unwrap_or_else(|| block.type_info(state).state);
+    TypeInfo::new(final_state, flow.result)
+}
+
 fn eval_loop_block_with_ctx(
     block: &Block,
     state: &TypeState,
@@ -662,22 +722,7 @@ fn eval_loop_block_with_ctx(
     }
 
     let parent_locals = state.local.clone();
-    let mut seq = LoopFlowSeq::new(state);
-    let mut result = TypeDef::null();
-    let mut after_never_expression = false;
-
-    for expr in block.exprs() {
-        let Some(expr_result) = seq.step_with_ctx(expr, !after_never_expression, ctx, track_errors)
-        else {
-            break;
-        };
-        if expr_result.is_never() {
-            after_never_expression = true;
-        }
-        result = expr_result;
-    }
-
-    let mut flow = seq.finish(result);
+    let mut flow = eval_loop_sequence(block.exprs(), state, ctx, track_errors, false);
     if block.is_scoped() {
         let apply_scope = |opt: &mut Option<TypeState>| {
             if let Some(s) = opt {
@@ -701,7 +746,13 @@ fn eval_function_call_with_ctx(
 ) -> LoopFlow {
     let mut error_state = None;
     let mut caught_return_state = None;
-    let (mut info, may_fail) = call.eval_with_arg_mapper(state, |arg, st| {
+    let ordered_arguments = call.evaluates_arguments_in_order();
+    let mut reaches_call = true;
+    let (mut info, may_fail) = call.eval_with_arg_mapper(state, ordered_arguments, |arg, st| {
+        if !reaches_call {
+            return TypeDef::never();
+        }
+
         let flow = eval_loop_expr_inner(arg, st, ctx, track_errors);
         error_state = merge_opt_state(error_state.take(), flow.error_state);
         if let Some(ret_state) = flow.return_state {
@@ -711,24 +762,41 @@ fn eval_function_call_with_ctx(
         }
         if let Some(next_state) = flow.normal {
             *st = next_state;
+        } else if ordered_arguments {
+            reaches_call = false;
         }
         flow.result
     });
-    if let Some(ret_state) = caught_return_state {
+    if !ordered_arguments && let Some(ret_state) = caught_return_state {
         info.state = info.state.merge(ret_state);
     }
-    // An enclosing error handler can recover from call failures even when `!`
-    // suppresses the call's static fallibility.
-    if may_fail {
-        error_state = merge_opt_state(error_state, Some(state.clone().merge(info.state.clone())));
+    // An enclosing handler can recover from a call failure even when `!`
+    // suppresses static fallibility. A callback may also abort after writing
+    // to variables or the target, without reporting a fallible return type.
+    let aborting_closure = (track_errors && reaches_call)
+        .then(|| call.closure())
+        .flatten()
+        .map(LoopFootprint::for_closure)
+        .filter(|footprint| footprint.may_abort);
+    if may_fail || aborting_closure.is_some() {
+        let mut recovery_state = state.clone().merge(info.state.clone());
+        if let Some(footprint) = aborting_closure {
+            footprint.widen_written_state(&mut recovery_state);
+        }
+        error_state = merge_opt_state(error_state, Some(recovery_state));
     }
+    let result = if reaches_call {
+        info.result
+    } else {
+        info.result.with_kind(Kind::never())
+    };
     LoopFlow {
-        normal: Some(info.state),
+        normal: reaches_call.then_some(info.state),
         break_state: None,
         continue_state: None,
         return_state: None,
         error_state,
-        result: info.result,
+        result,
     }
 }
 
@@ -738,6 +806,14 @@ pub(crate) fn eval_loop_expr_with_ctx(
     ctx: &mut LoopEvalContext,
 ) -> LoopFlow {
     eval_loop_expr_inner(expr, state, ctx, false)
+}
+
+pub(crate) fn eval_error_coalesce_lhs(
+    expr: &Expr,
+    state: &TypeState,
+    ctx: &mut LoopEvalContext,
+) -> LoopFlow {
+    eval_loop_expr_inner(expr, state, ctx, true).catch_return()
 }
 
 #[allow(clippy::too_many_lines)]
@@ -869,7 +945,7 @@ fn eval_loop_expr_inner(
                 expr,
                 default,
             } => {
-                let rhs_flow = eval_loop_expr_inner(expr, state, ctx, true);
+                let rhs_flow = eval_loop_expr_inner(expr, state, ctx, true).catch_return();
                 let catch_state = merge_opt_state(rhs_flow.normal, rhs_flow.error_state);
                 if let Some(mut s) = catch_state {
                     let expr_result = rhs_flow.result;
@@ -903,21 +979,27 @@ fn eval_loop_expr_inner(
             }
         },
         Expr::Op(op) => {
-            let lhs_track_errors = track_errors || op.opcode == Opcode::Err;
-            let lhs_flow = eval_loop_expr_inner(&op.lhs, state, ctx, lhs_track_errors);
+            let lhs_flow = if op.opcode == Opcode::Err {
+                eval_error_coalesce_lhs(&op.lhs, state, ctx)
+            } else {
+                eval_loop_expr_inner(&op.lhs, state, ctx, track_errors)
+            };
             let lhs_def = lhs_flow.result.clone();
             let lhs_value = op.lhs.resolve_constant(state);
 
+            let coalesce_error_state = if op.opcode == Opcode::Err {
+                let Some(error_state) = lhs_flow.error_state.clone() else {
+                    return lhs_flow;
+                };
+                Some(error_state)
+            } else {
+                None
+            };
             let (normal_from_lhs, rhs_input_state) = match lhs_flow.normal {
-                None => {
-                    if op.opcode == Opcode::Err
-                        && let Some(err_state) = lhs_flow.error_state.clone()
-                    {
-                        (None, err_state)
-                    } else {
-                        return lhs_flow;
-                    }
-                }
+                None => match coalesce_error_state {
+                    Some(error_state) => (None, error_state),
+                    None => return lhs_flow,
+                },
                 Some(lhs_state) => {
                     let normal_from_lhs = match op.opcode {
                         Opcode::Err => Some(lhs_state.clone()),
@@ -959,22 +1041,15 @@ fn eval_loop_expr_inner(
                         }
                         _ => None,
                     };
-
-                    let rhs_input_state = if op.opcode == Opcode::Err {
-                        let base = state.clone().merge(lhs_state);
-                        match lhs_flow.error_state.clone() {
-                            Some(err_state) => base.merge(err_state),
-                            None => base,
-                        }
-                    } else {
-                        lhs_state
-                    };
-                    (normal_from_lhs, rhs_input_state)
+                    (normal_from_lhs, coalesce_error_state.unwrap_or(lhs_state))
                 }
             };
 
             let rhs_value = op.rhs.resolve_constant(&rhs_input_state);
-            let rhs_flow = eval_loop_expr_inner(&op.rhs, &rhs_input_state, ctx, track_errors);
+            let mut rhs_flow = eval_loop_expr_inner(&op.rhs, &rhs_input_state, ctx, track_errors);
+            if op.opcode == Opcode::Or {
+                rhs_flow = rhs_flow.catch_return();
+            }
             let rhs_def = rhs_flow.result;
             let normal = merge_opt_state(normal_from_lhs, rhs_flow.normal);
             let result = if normal.is_some() {
@@ -1043,7 +1118,10 @@ fn eval_loop_expr_inner(
         },
         Expr::Abort(abort) => match abort.message() {
             Some(msg) => eval_loop_expr_inner(msg, state, ctx, track_errors).diverge_abort(),
-            None => LoopFlow::never(),
+            None => LoopFlow {
+                error_state: Some(state.clone()),
+                ..LoopFlow::never()
+            },
         },
         Expr::Return(ret) => {
             eval_loop_expr_inner(ret.expr(), state, ctx, track_errors).diverge_return()
@@ -1206,9 +1284,16 @@ pub(crate) struct LoopFootprint {
     event: ExternalAccess,
     metadata: ExternalAccess,
     pub(crate) opaque: bool,
+    may_abort: bool,
 }
 
 impl LoopFootprint {
+    fn for_closure(closure: &crate::compiler::function::Closure) -> Self {
+        let mut footprint = Self::default();
+        footprint.visit_closure(closure, &mut Vec::new());
+        footprint
+    }
+
     pub(crate) fn for_expr(for_expr: &For) -> Self {
         let mut fp = Self::default();
         let mut shadowed = Vec::new();
@@ -1403,17 +1488,27 @@ impl LoopFootprint {
             self.visit_expr(arg.inner().expr(), shadowed);
         }
         if let Some(closure) = call.closure() {
-            let saved_len = shadowed.len();
-            for ident in &closure.variables {
-                if !is_wildcard(ident) {
-                    shadowed.push(ident.clone());
-                }
-            }
-            for expr in closure.block.exprs() {
-                self.visit_expr(expr, shadowed);
-            }
-            shadowed.truncate(saved_len);
+            self.visit_closure(closure, shadowed);
         }
+    }
+
+    fn visit_closure(
+        &mut self,
+        closure: &crate::compiler::function::Closure,
+        shadowed: &mut Vec<Ident>,
+    ) {
+        let saved_len = shadowed.len();
+        shadowed.extend(
+            closure
+                .variables
+                .iter()
+                .filter(|id| !is_wildcard(id))
+                .cloned(),
+        );
+        for expr in closure.block.exprs() {
+            self.visit_expr(expr, shadowed);
+        }
+        shadowed.truncate(saved_len);
     }
 
     fn visit_expr(&mut self, expr: &Expr, shadowed: &mut Vec<Ident>) {
@@ -1458,7 +1553,11 @@ impl LoopFootprint {
                 }
             }
             Expr::Op(op) => {
+                let may_abort = self.may_abort;
                 self.visit_expr(&op.lhs, shadowed);
+                if op.opcode == ast::Opcode::Err {
+                    self.may_abort = may_abort;
+                }
                 self.visit_expr(&op.rhs, shadowed);
             }
             Expr::Assignment(assignment) => match assignment.variant() {
@@ -1467,7 +1566,9 @@ impl LoopFootprint {
                     self.visit_expr_target(target, shadowed);
                 }
                 assignment::Variant::Infallible { ok, err, expr, .. } => {
+                    let may_abort = self.may_abort;
                     self.visit_expr(expr, shadowed);
+                    self.may_abort = may_abort;
                     self.visit_expr_target(ok, shadowed);
                     self.visit_expr_target(err, shadowed);
                 }
@@ -1486,6 +1587,7 @@ impl LoopFootprint {
                 unary::Variant::Not(not) => self.visit_expr(not.inner_expr(), shadowed),
             },
             Expr::Abort(abort) => {
+                self.may_abort = true;
                 if let Some(msg) = abort.message() {
                     self.visit_expr(msg, shadowed);
                 }
@@ -4253,7 +4355,7 @@ mod tests {
             x = 1
             for _ in [1, 2] {
                 .y = x + 1
-                .z = parse_json({ x = "s"; abort }).a ?? 0
+                .z = parse_json!({ x = "s"; abort }).a
             }
         "#;
         assert!(
@@ -4277,6 +4379,59 @@ mod tests {
             crate::compiler::compile(caught_arg_return_in_closure, &fns).is_ok(),
             "expected caught argument return not to pollute enclosing closure return type: {:?}",
             crate::compiler::compile(caught_arg_return_in_closure, &fns).err()
+        );
+    }
+
+    #[test]
+    fn test_for_ordered_arguments_do_not_apply_writes_after_abort() {
+        let functions = crate::stdlib::all();
+        for call in [
+            r#"contains({ abort }, { x = "s"; "a" })"#,
+            r#"contains(substring: { x = "s"; "a" }, value: { abort })"#,
+        ] {
+            let source = format!(
+                r#"
+                    x = 1
+                    for _ in [1, 2] {{
+                        .y = x + 1
+                        {call}
+                    }}
+                "#,
+            );
+            let program = crate::compiler::compile(&source, &functions)
+                .unwrap_or_else(|error| panic!("{call}: {error:?}"))
+                .program;
+            let mut target = TargetValue::new(Value::Object(ObjectMap::new()));
+            let result = Runtime::default().resolve(&mut target, &program, &TimeZone::default());
+            assert!(matches!(
+                result,
+                Err(crate::compiler::runtime::Terminate::Abort(_))
+            ));
+            assert_eq!(target.value.get(crate::path!("y")), Some(&Value::from(2)));
+        }
+    }
+
+    #[test]
+    fn test_for_lazy_argument_does_not_force_abort() {
+        let source = r#"
+            for _ in [1] {
+                .out = decode_punycode!("plain", validate: { abort })
+                .finished = true
+            }
+        "#;
+        let program = crate::compiler::compile(source, &crate::stdlib::all())
+            .expect("a lazy argument may be skipped")
+            .program;
+        let mut target = TargetValue::new(Value::Object(ObjectMap::new()));
+        let result = Runtime::default().resolve(&mut target, &program, &TimeZone::default());
+        assert_eq!(result, Ok(Value::Null));
+        assert_eq!(
+            target.value.get(crate::path!("out")),
+            Some(&Value::from("plain"))
+        );
+        assert_eq!(
+            target.value.get(crate::path!("finished")),
+            Some(&Value::Boolean(true))
         );
     }
 
@@ -4325,6 +4480,16 @@ mod tests {
                     x = 1
                     for _ in [1, 2] {
                         .z = parse_json({ x = "s"; return 0 }) ?? (x + 1)
+                    }
+                "#,
+            ),
+            (
+                "aborting query target recovered by ??",
+                r#"
+                    x = 1
+                    for _ in [1, 2] {
+                        .y = x + 1
+                        .z = parse_json({ x = "s"; abort }).a ?? 0
                     }
                 "#,
             ),
@@ -4383,6 +4548,44 @@ mod tests {
                 errs.iter().any(|d| d.code == 103),
                 "expected {label} to fail with E103 (fallible `x + 1` on integer | string), got: {errs:?}"
             );
+        }
+    }
+
+    #[test]
+    fn test_for_legacy_error_recovery_keeps_mutations_before_exit() {
+        let functions = crate::stdlib::all();
+        for body in [
+            r#"x = "s"; abort"#,
+            r#"x = "s"; abort "stop""#,
+            r#"x = "s"; return 4"#,
+            r#"false || { x = "s"; return 4 }"#,
+            r#"for_each([1]) -> |_, _| { x = "s"; abort }"#,
+        ] {
+            let failing_block = format!("{{ for _ in [1] {{ {body} }}; 1 / 0 }}");
+            for catch in [
+                format!("{failing_block} ?? null"),
+                format!("_, _err = {failing_block}"),
+            ] {
+                let source = format!("x = 1\n{catch}\nx");
+                let compiled = crate::compiler::compile(&source, &functions)
+                    .unwrap_or_else(|error| panic!("{source}: {error:?}"));
+                let mut target = TargetValue::new(Value::Object(ObjectMap::new()));
+                let mut runtime = Runtime::default();
+                assert_eq!(
+                    runtime.resolve(&mut target, &compiled.program, &TimeZone::default()),
+                    Ok(Value::from("s")),
+                    "{source}"
+                );
+
+                let source = format!("x = 1\n{catch}\n.y = x + 1");
+                let Err(errors) = crate::compiler::compile(&source, &functions) else {
+                    panic!("expected the caught path to make arithmetic fallible: {source}");
+                };
+                assert!(
+                    errors.iter().any(|error| error.code == 103),
+                    "{source}: {errors:?}"
+                );
+            }
         }
     }
 
@@ -4520,6 +4723,58 @@ mod tests {
             runtime.resolve(&mut target, &compiled.program, &TimeZone::default()),
             Ok(Value::from(2)),
         );
+    }
+
+    #[test]
+    fn test_for_coalesce_fallback_uses_recoverable_state() {
+        let loop_in_lhs = r#"
+            x = 1
+            output = false
+            {
+                for _ in [1] {
+                    x = "error"
+                    to_int(.input)
+                    x = 1
+                }
+                output = "normal"
+            } ?? {
+                output = upcase(x)
+            }
+            .status = upcase(output)
+        "#;
+        let coalesce_in_body = r#"
+            output = false
+            for _ in [1] {
+                x = 1
+                {
+                    x = "error"
+                    to_int(.input)
+                    x = 1
+                    output = "normal"
+                } ?? {
+                    output = upcase(x)
+                }
+                .status = upcase(output)
+            }
+            .status
+        "#;
+        let functions = crate::stdlib::all();
+        let timezone = TimeZone::default();
+        for source in [loop_in_lhs, coalesce_in_body] {
+            let compiled = crate::compiler::compile(source, &functions)
+                .expect("the fallback sees the string assigned before the failure");
+            for (input, expected) in [("invalid", "ERROR"), ("1", "NORMAL")] {
+                let mut event = ObjectMap::new();
+                event.insert("input".into(), Value::from(input));
+                let mut target = TargetValue::new(Value::Object(event));
+                let mut state = RuntimeState::default();
+                let mut ctx = Context::new(&mut target, &mut state, &timezone);
+                assert_eq!(
+                    compiled.program.resolve(&mut ctx),
+                    Ok(Value::from(expected))
+                );
+            }
+        }
     }
 
     #[test]

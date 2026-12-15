@@ -590,7 +590,7 @@ where
                     value
                 }
                 Err(error) => {
-                    if error.is_control_flow() {
+                    if error.bypasses_error_recovery() {
                         return Err(error);
                     }
 
@@ -624,7 +624,7 @@ where
                     err.insert(Value::Null, ctx);
                 }
                 Err(error) => {
-                    if error.is_control_flow() {
+                    if error.bypasses_error_recovery() {
                         return Err(error);
                     }
 

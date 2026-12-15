@@ -461,17 +461,22 @@ impl<'a> Compiler<'a> {
             .map(|(block, _type_def)| block)
     }
 
+    fn uses_loop_type_info(&self, expr: &Expr) -> bool {
+        (self.loop_depth > 0 && expression::for_loop::expr_needs_loop_eval(expr))
+            || expression::for_loop::expr_contains_for(expr)
+    }
+
     fn expr_type_info(
         &mut self,
         expr: &Expr,
         state: &TypeState,
     ) -> crate::compiler::state::TypeInfo {
-        if (self.loop_depth > 0 && expression::for_loop::expr_contains_loop_jump(expr))
-            || expression::for_loop::expr_contains_for(expr)
-        {
+        if self.uses_loop_type_info(expr) {
             let flow =
                 expression::for_loop::eval_loop_expr_with_ctx(expr, state, &mut self.loop_eval_ctx);
-            let next_state = flow.normal.unwrap_or_else(|| expr.type_info(state).state);
+            // Keep checking unreachable code for diagnostics using the incoming state.
+            // Writes on a diverging path cannot affect subsequent expressions.
+            let next_state = flow.normal.unwrap_or_else(|| state.clone());
             crate::compiler::state::TypeInfo::new(next_state, flow.result)
         } else {
             expr.type_info(state)
@@ -640,17 +645,36 @@ impl<'a> Compiler<'a> {
             self.pending_fallibilities.truncate(pre_op_pending);
         }
 
+        let lhs_flow = (opcode.inner() == &Opcode::Err
+            && (self.loop_depth > 0 || self.uses_loop_type_info(lhs.inner())))
+        .then(|| {
+            expression::for_loop::eval_error_coalesce_lhs(
+                lhs.inner(),
+                &original_state,
+                &mut self.loop_eval_ctx,
+            )
+        });
+        // A failing iteration can leave assignments that the normal exit would overwrite.
+        if let Some(error_state) = lhs_flow.as_ref().and_then(|flow| flow.error_state.as_ref()) {
+            *state = error_state.clone();
+        }
+
         let rhs_span = rhs.span();
-        let state_after_lhs = state.clone();
+        let rhs_input_state = state.clone();
         let rhs = Node::new(rhs_span, self.compile_expr(*rhs, state)?);
 
-        let override_operand_types = (self.loop_depth > 0
-            && (expression::for_loop::expr_contains_loop_jump(lhs.inner())
-                || expression::for_loop::expr_contains_loop_jump(rhs.inner())))
+        let override_operand_types = (lhs_flow.is_some()
+            || (self.loop_depth > 0
+                && (expression::for_loop::expr_contains_loop_jump(lhs.inner())
+                    || expression::for_loop::expr_contains_loop_jump(rhs.inner()))))
         .then(|| {
+            let lhs_type = lhs_flow.map_or_else(
+                || self.expr_type_info(lhs.inner(), &original_state).result,
+                |flow| flow.result,
+            );
             (
-                self.expr_type_info(lhs.inner(), &original_state).result,
-                self.expr_type_info(rhs.inner(), &state_after_lhs).result,
+                lhs_type,
+                self.expr_type_info(rhs.inner(), &rhs_input_state).result,
             )
         });
 

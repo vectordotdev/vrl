@@ -1,0 +1,5 @@
+# result: [false, 7]
+
+.x = { parse_int("1"); null } && true
+.y = { parse_int("1"); null } || 7
+[.x, .y]

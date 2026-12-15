@@ -268,7 +268,7 @@ impl Expression for Op {
         match self.opcode {
             Err => {
                 return match self.lhs.resolve(ctx) {
-                    std::result::Result::Err(error) if error.is_control_flow() => {
+                    std::result::Result::Err(error) if error.bypasses_error_recovery() => {
                         std::result::Result::Err(error)
                     }
                     std::result::Result::Err(_) => self.rhs.resolve(ctx),
@@ -353,13 +353,16 @@ impl Expression for Op {
             rhs_info.result
         };
 
+        // Keep the legacy result types for statically determined short circuits.
+        // The loop-flow evaluator tracks the effects of evaluated operands.
         let (rhs_def, rhs_value) = match self.opcode {
             Err => (maybe_rhs(&mut state), None),
 
             Or => {
                 if lhs_def.is_null() || lhs_value == Some(Value::Boolean(false)) {
                     // lhs is always "false"
-                    (self.rhs.apply_type_info(&mut state), None)
+                    let result = self.rhs.apply_type_info(&mut state);
+                    return TypeInfo::new(state, result);
                 } else if !(lhs_def.contains_null() || lhs_def.contains_boolean())
                     || lhs_value == Some(Value::Boolean(true))
                 {
@@ -374,15 +377,14 @@ impl Expression for Op {
             And => {
                 if lhs_def.is_null() || lhs_value == Some(Value::Boolean(false)) {
                     // lhs is always "false"; short-circuit without evaluating rhs
-                    return TypeInfo::new(
-                        state,
-                        TypeDef::boolean()
-                            .maybe_fallible(lhs_def.is_fallible())
-                            .with_returns(lhs_def.returns().clone()),
-                    );
+                    return TypeInfo::new(state, TypeDef::boolean());
                 } else if lhs_value == Some(Value::Boolean(true)) {
                     // lhs is always "true"
-                    (self.rhs.apply_type_info(&mut state), None)
+                    let result = self
+                        .rhs
+                        .apply_type_info(&mut state)
+                        .with_kind(crate::value::Kind::boolean());
+                    return TypeInfo::new(state, result);
                 } else {
                     // unknown if lhs is true or false
                     (maybe_rhs(&mut state), None)

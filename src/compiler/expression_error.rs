@@ -45,18 +45,12 @@ pub enum ExpressionError {
 }
 
 impl ExpressionError {
-    /// Returns `true` if this error represents a non-catchable control flow signal
-    /// (such as `break`, `continue`, `return`, `abort`, or runtime interruption)
-    /// rather than a catchable runtime data error.
+    /// Reports whether this signal bypasses error recovery and wrapping.
     #[must_use]
-    pub const fn is_control_flow(&self) -> bool {
+    pub(crate) const fn bypasses_error_recovery(&self) -> bool {
         matches!(
             self,
-            Self::Interrupted
-                | Self::Abort { .. }
-                | Self::Return { .. }
-                | Self::Break { .. }
-                | Self::Continue { .. }
+            Self::Interrupted | Self::Break { .. } | Self::Continue { .. }
         )
     }
 }
@@ -168,25 +162,25 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_is_control_flow() {
+    fn test_bypasses_error_recovery() {
         let span = Span::new(0, 5);
-        assert!(ExpressionError::Interrupted.is_control_flow());
+        assert!(ExpressionError::Interrupted.bypasses_error_recovery());
         assert!(
-            ExpressionError::Abort {
+            !ExpressionError::Abort {
                 span,
                 message: None
             }
-            .is_control_flow()
+            .bypasses_error_recovery()
         );
         assert!(
-            ExpressionError::Return {
+            !ExpressionError::Return {
                 span,
                 value: Value::Null
             }
-            .is_control_flow()
+            .bypasses_error_recovery()
         );
-        assert!(ExpressionError::Break { span }.is_control_flow());
-        assert!(ExpressionError::Continue { span }.is_control_flow());
+        assert!(ExpressionError::Break { span }.bypasses_error_recovery());
+        assert!(ExpressionError::Continue { span }.bypasses_error_recovery());
 
         assert!(
             !ExpressionError::Error {
@@ -194,15 +188,15 @@ mod tests {
                 labels: vec![],
                 notes: vec![],
             }
-            .is_control_flow()
+            .bypasses_error_recovery()
         );
-        assert!(!ExpressionError::Fallible { span }.is_control_flow());
+        assert!(!ExpressionError::Fallible { span }.bypasses_error_recovery());
         assert!(
             !ExpressionError::Missing {
                 span,
                 feature: "test"
             }
-            .is_control_flow()
+            .bypasses_error_recovery()
         );
     }
 }

@@ -94,7 +94,7 @@ impl DiagnosticMessage for ValueError {
 impl From<ValueError> for ExpressionError {
     fn from(err: ValueError) -> Self {
         match err {
-            ValueError::Or(inner) if inner.is_control_flow() => inner,
+            ValueError::Or(inner) if inner.bypasses_error_recovery() => inner,
             err => Self::Error {
                 message: err.message(),
                 labels: vec![],

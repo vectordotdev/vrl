@@ -98,6 +98,13 @@ pub trait Function: Send + Sync + fmt::Debug {
         &[]
     }
 
+    /// Whether runtime resolves supplied arguments in parameter order and stops
+    /// at the first argument error. Enable only for functions that evaluate
+    /// every supplied argument on the successful path.
+    fn evaluates_arguments_in_order(&self) -> bool {
+        false
+    }
+
     /// An optional closure definition for the function.
     ///
     /// This returns `None` by default, indicating the function doesn't accept

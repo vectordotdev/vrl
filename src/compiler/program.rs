@@ -1,7 +1,10 @@
 use crate::path::OwnedTargetPath;
 
 use super::state::{TypeInfo, TypeState};
-use super::{Context, Expression, Resolved, expression::Block};
+use super::{
+    Context, Expression, Resolved,
+    expression::{Block, for_loop},
+};
 
 #[derive(Debug, Clone)]
 pub struct Program {
@@ -21,7 +24,7 @@ impl Program {
     /// Retrieves the state of the type system after the program runs.
     #[must_use]
     pub fn final_type_info(&self) -> TypeInfo {
-        self.expressions.type_info(&self.initial_state)
+        for_loop::program_type_info(&self.expressions, &self.initial_state)
     }
 
     /// Get detailed information about the program, as collected by the VRL
@@ -63,4 +66,102 @@ pub struct ProgramInfo {
     /// A list of possible assignments made to the external [`target`](`OwnedTargetPath`) at
     /// runtime.
     pub target_assignments: Vec<OwnedTargetPath>,
+}
+
+#[cfg(all(test, feature = "stdlib"))]
+mod tests {
+    use indoc::indoc;
+
+    use crate::compiler::{TargetValue, TimeZone, compile, runtime::Runtime};
+    use crate::owned_value_path;
+    use crate::value::{Kind, ObjectMap, Value};
+
+    #[test]
+    fn final_type_info_preserves_loop_state_on_caught_error() {
+        let source = indoc! {r#"
+            x = 1
+            {
+                for _ in [1] {
+                    x = "s"
+                    to_int!("bad")
+                    x = 1
+                }
+                1 / 0
+            } ?? null
+            .y = x
+            %y = x
+            x
+        "#};
+        let program = compile(source, &crate::stdlib::all()).unwrap().program;
+        let info = program.final_type_info();
+        let expected = Kind::integer().or_bytes();
+        assert_eq!(info.result.kind(), &expected);
+        assert_eq!(
+            info.state
+                .external
+                .target_kind()
+                .at_path(&owned_value_path!("y")),
+            expected
+        );
+        assert_eq!(
+            info.state
+                .external
+                .metadata_kind()
+                .at_path(&owned_value_path!("y")),
+            expected
+        );
+
+        let mut target = TargetValue::new(Value::Object(ObjectMap::new()));
+        let result = Runtime::default().resolve(&mut target, &program, &TimeZone::default());
+        assert_eq!(result, Ok(Value::from("s")));
+        assert_eq!(
+            target.value.get(&owned_value_path!("y")),
+            Some(&Value::from("s"))
+        );
+        assert_eq!(
+            target.metadata.get(&owned_value_path!("y")),
+            Some(&Value::from("s"))
+        );
+    }
+
+    #[test]
+    fn final_type_info_preserves_loop_state_on_return() {
+        let return_with_loop_operand = indoc! {r#"
+            .y = false
+            return {
+                for _ in [1] {
+                    .y = "s"
+                }
+                7
+            }
+            .y = 42
+        "#};
+        let return_from_loop_body = indoc! {r#"
+            .y = false
+            for _ in [1] {
+                .y = "s"
+                return 7
+            }
+        "#};
+        for source in [return_with_loop_operand, return_from_loop_body] {
+            let program = compile(source, &[]).unwrap().program;
+            let info = program.final_type_info();
+            assert_eq!(info.result.returns(), &Kind::integer());
+            assert_eq!(
+                info.state
+                    .external
+                    .target_kind()
+                    .at_path(&owned_value_path!("y")),
+                Kind::boolean().or_bytes()
+            );
+
+            let mut target = TargetValue::new(Value::Object(ObjectMap::new()));
+            let result = Runtime::default().resolve(&mut target, &program, &TimeZone::default());
+            assert_eq!(result, Ok(Value::from(7)));
+            assert_eq!(
+                target.value.get(&owned_value_path!("y")),
+                Some(&Value::from("s"))
+            );
+        }
+    }
 }

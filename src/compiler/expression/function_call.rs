@@ -501,6 +501,7 @@ impl<'a> Builder<'a> {
             &self.arguments,
             &self.argument_parameters,
             &mut state_after_arguments,
+            false,
             crate::compiler::Expression::apply_type_info,
         );
 
@@ -547,6 +548,7 @@ impl<'a> Builder<'a> {
                 abort_on_error: self.abort_on_error,
                 expr,
                 argument_parameters: self.argument_parameters,
+                evaluates_arguments_in_order: self.function.evaluates_arguments_in_order(),
                 closure_fallible,
                 closure,
                 span: call_span,
@@ -620,7 +622,7 @@ fn apply_arguments_for_type_check(
     parameters: &[ArgumentParameter],
     state: &mut TypeState,
 ) -> Vec<AppliedArgument> {
-    apply_arguments_for_type_check_with(arguments, parameters, state, |expr, st| {
+    apply_arguments_for_type_check_with(arguments, parameters, state, false, |expr, st| {
         expr.apply_type_info(st)
     })
 }
@@ -629,17 +631,17 @@ fn apply_arguments_for_type_check_with(
     arguments: &[Node<FunctionArgument>],
     parameters: &[ArgumentParameter],
     state: &mut TypeState,
+    parameter_order: bool,
     mut eval_arg: impl FnMut(&crate::compiler::expression::Expr, &mut TypeState) -> TypeDef,
 ) -> Vec<AppliedArgument> {
     debug_assert_eq!(arguments.len(), parameters.len());
 
     let mut indices = (0..arguments.len()).collect::<Vec<_>>();
-    // Functions with element-kind constraints resolve arguments in parameter order. Other
-    // functions do not yet share a runtime ordering contract, so preserve the compiler's prior
-    // source-order behavior for them.
-    if parameters
-        .iter()
-        .any(|parameter| parameter.parameter.has_element_kind_constraint())
+    // Preserve the existing parameter-order checks for element-kind constraints.
+    if parameter_order
+        || parameters
+            .iter()
+            .any(|parameter| parameter.parameter.has_element_kind_constraint())
     {
         indices.sort_by_key(|&index| parameters[index].index);
     }
@@ -667,9 +669,10 @@ fn apply_argument_type_info_with(
     arguments: &[Node<FunctionArgument>],
     parameters: &[ArgumentParameter],
     state: &mut TypeState,
+    parameter_order: bool,
     eval_arg: impl FnMut(&crate::compiler::expression::Expr, &mut TypeState) -> TypeDef,
 ) -> bool {
-    apply_arguments_for_type_check_with(arguments, parameters, state, eval_arg)
+    apply_arguments_for_type_check_with(arguments, parameters, state, parameter_order, eval_arg)
         .into_iter()
         .zip(parameters)
         .any(|(argument, parameter)| {
@@ -701,6 +704,7 @@ pub struct FunctionCall {
     abort_on_error: bool,
     expr: Box<dyn Expression>,
     argument_parameters: Vec<ArgumentParameter>,
+    evaluates_arguments_in_order: bool,
     closure_fallible: bool,
     // will be used with: https://github.com/vectordotdev/vector/issues/13782
     #[allow(dead_code)]
@@ -737,6 +741,7 @@ impl FunctionCall {
             abort_on_error,
             expr: Box::new(SpeculativePlaceholder { result }),
             argument_parameters: Vec::new(),
+            evaluates_arguments_in_order: false,
             closure_fallible: false,
             closure: None,
             span,
@@ -816,10 +821,15 @@ impl FunctionCall {
         Ok(result)
     }
 
+    pub(crate) const fn evaluates_arguments_in_order(&self) -> bool {
+        self.evaluates_arguments_in_order
+    }
+
     /// Returns the type info and whether an enclosing handler can catch a call failure.
     pub(crate) fn eval_with_arg_mapper(
         &self,
         state: &TypeState,
+        parameter_order: bool,
         mut eval_arg: impl FnMut(&crate::compiler::expression::Expr, &mut TypeState) -> TypeDef,
     ) -> (TypeInfo, bool) {
         let mut state = state.clone();
@@ -844,6 +854,7 @@ impl FunctionCall {
             &self.arguments,
             &self.argument_parameters,
             &mut state,
+            parameter_order,
             eval_arg,
         );
 
@@ -932,7 +943,7 @@ impl Expression for FunctionCall {
     }
 
     fn type_info(&self, state: &TypeState) -> TypeInfo {
-        self.eval_with_arg_mapper(state, crate::compiler::Expression::apply_type_info)
+        self.eval_with_arg_mapper(state, false, crate::compiler::Expression::apply_type_info)
             .0
     }
 }
