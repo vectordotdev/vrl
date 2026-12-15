@@ -179,6 +179,29 @@ mod tests {
         );
         assert_eq!(format!("{pattern_kv}"), "k, v");
 
+        // Wildcards parse as empty `Ident` and must render as `_` so AST display round-trips.
+        let pattern_wildcard =
+            ast::ForPattern::Single(ast::Node::new(Span::new(0, 1), ast::Ident::new("")));
+        assert_eq!(format!("{pattern_wildcard}"), "_");
+
+        let pattern_kv_wildcard = ast::ForPattern::KeyValue(
+            ast::Node::new(Span::new(0, 1), ast::Ident::new("")),
+            ast::Node::new(Span::new(3, 8), ast::Ident::new("value")),
+        );
+        assert_eq!(format!("{pattern_kv_wildcard}"), "_, value");
+
+        for src in [
+            "for _ in [1, 2] { null }",
+            "for _, value in [1, 2] { value }",
+            "for _, _ in [1, 2] { null }",
+        ] {
+            let parsed = parse(src).expect("wildcard loop parses");
+            let rendered = format!("{}", parsed[0].node);
+            let reparsed = parse(&rendered)
+                .unwrap_or_else(|err| panic!("rendered AST `{rendered}` should re-parse: {err}"));
+            assert_eq!(format!("{}", reparsed[0].node), rendered);
+        }
+
         let brk = ast::Break;
         assert_eq!(format!("{brk}"), "break");
 

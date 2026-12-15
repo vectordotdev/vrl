@@ -1,0 +1,42 @@
+# result:
+#
+# error[E632]: break outside of loop or iterator
+#   ┌─ :4:43
+#   │
+# 4 │     decode_punycode!("plain", validate: { break; true })
+#   │                                           ^^^^^ break can only be used inside a loop or iterator
+#   │
+#   = see documentation about error handling at https://errors.vrl.dev/#handling
+#   = see language documentation at https://vrl.dev
+#   = try your code in the VRL REPL, learn more at https://vrl.dev/examples
+#
+# error[E110]: invalid argument type
+#   ┌─ :7:11
+#   │
+# 7 │ snakecase(x)
+#   │           ^
+#   │           │
+#   │           this expression resolves to one of string or integer
+#   │           but the parameter "value" expects the exact type string
+#   │
+#   = try: ensuring an appropriate type at runtime
+#   =
+#   =     x = string!(x)
+#   =     snakecase(x)
+#   =
+#   = try: coercing to an appropriate type and specifying a default value as a fallback in case coercion fails
+#   =
+#   =     x = to_string(x) ?? "default"
+#   =     snakecase(x)
+#   =
+#   = see documentation about error handling at https://errors.vrl.dev/#handling
+#   = learn more about error code 110 at https://errors.vrl.dev/110
+#   = see language documentation at https://vrl.dev
+#   = try your code in the VRL REPL, learn more at https://vrl.dev/examples
+
+x = "a"
+for _ in [1] {
+    decode_punycode!("plain", validate: { break; true })
+    x = 1
+}
+snakecase(x)

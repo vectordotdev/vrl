@@ -2302,6 +2302,25 @@ mod tests {
 
         let display_str = format!("{for_expr}");
         assert!(display_str.starts_with("for x in"));
+
+        // Wildcard bindings parsed from `_` become empty `Ident` and must display as `_`.
+        for (src, expected_prefix) in [
+            ("for _ in [1] { null }", "for _ in "),
+            ("for _, value in [1] { value }", "for _, value in "),
+            ("for _, _ in [1] { null }", "for _, _ in "),
+        ] {
+            let compiled = crate::compiler::compile(src, &[]).expect("wildcard loop compiles");
+            let Expr::For(ref expr) = compiled.program.expressions.exprs()[0] else {
+                panic!("expected compiled For expression");
+            };
+            let rendered = format!("{expr}");
+            assert!(
+                rendered.starts_with(expected_prefix),
+                "expected `{rendered}` to start with `{expected_prefix}`"
+            );
+            crate::parser::parse(&rendered)
+                .unwrap_or_else(|err| panic!("rendered `{rendered}` should re-parse: {err}"));
+        }
     }
 
     #[test]
