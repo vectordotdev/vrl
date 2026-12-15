@@ -25,6 +25,7 @@ pub use object_map::*;
 mod crud;
 mod display;
 mod iter;
+mod json_size;
 mod path;
 mod regex;
 

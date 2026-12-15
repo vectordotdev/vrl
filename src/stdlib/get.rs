@@ -290,7 +290,7 @@ impl Function for Get {
         _ctx: &mut FunctionCompileContext,
         arguments: ArgumentList,
     ) -> Compiled {
-        Ok(GetFn::compile(&arguments).as_expr())
+        Ok(GetFn::compile(&arguments).into())
     }
 }
 

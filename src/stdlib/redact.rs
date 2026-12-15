@@ -213,7 +213,7 @@ to avoid runtime errors. You cannot use variables or other dynamic expressions w
             filters,
             redactor,
         }
-        .as_expr())
+        .into())
     }
 }
 
