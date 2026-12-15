@@ -112,7 +112,7 @@ impl Function for Snakecase {
             original_case,
             excluded_boundaries,
         }
-        .as_expr())
+        .into())
     }
 
     fn examples(&self) -> &'static [Example] {

@@ -53,10 +53,6 @@ pub(crate) struct CallCompilationResult {
 }
 
 impl<'a> Builder<'a> {
-    pub(crate) fn get_arg_list(&self) -> &ArgumentList {
-        &self.list
-    }
-
     pub(crate) fn supports_break(&self) -> bool {
         self.function
             .closure()
@@ -224,19 +220,21 @@ impl<'a> Builder<'a> {
         }
 
         // Check missing required arguments.
-        function
-            .parameters()
-            .iter()
-            .enumerate()
-            .filter(|(_, p)| p.required)
-            .filter(|(_, p)| !list.keywords().contains(&p.keyword))
-            .try_for_each(|(i, p)| -> Result<_, _> {
-                Err(FunctionCallError::MissingArgument {
-                    call_span,
-                    keyword: p.keyword,
-                    position: i,
+        if let Some((position, parameter)) =
+            function
+                .parameters()
+                .iter()
+                .enumerate()
+                .find(|(_, parameter)| {
+                    parameter.required && !list.arguments.contains_key(parameter.keyword)
                 })
-            })?;
+        {
+            return Err(FunctionCallError::MissingArgument {
+                call_span,
+                keyword: parameter.keyword,
+                position,
+            });
+        }
 
         // Check function closure validity.
         let closure = Self::check_closure(
@@ -482,11 +480,7 @@ impl<'a> Builder<'a> {
 
         let expr = self
             .function
-            .compile(
-                state_before_function_args,
-                &mut compile_ctx,
-                self.list.clone(),
-            )
+            .compile(state_before_function_args, &mut compile_ctx, self.list)
             .map_err(|error| FunctionCallError::Compilation { call_span, error })?;
 
         // Re-insert the external context into the compiler state.
@@ -1457,7 +1451,7 @@ mod tests {
             _ctx: &mut FunctionCompileContext,
             _arguments: ArgumentList,
         ) -> crate::compiler::function::Compiled {
-            Ok(Fn.as_expr())
+            Ok(Fn.into())
         }
     }
 

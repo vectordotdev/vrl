@@ -76,7 +76,7 @@ impl Function for IsIpv4 {
     ) -> Compiled {
         let value = arguments.required("value");
 
-        Ok(IsIpv4Fn { value }.as_expr())
+        Ok(IsIpv4Fn { value }.into())
     }
 }
 

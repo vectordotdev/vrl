@@ -235,7 +235,7 @@ impl Repl {
 
                     let string = match result {
                         Ok(v) => v.to_string(),
-                        Err(v) => v.clone(),
+                        Err(v) => v,
                     };
 
                     #[allow(clippy::print_stdout)]
@@ -601,7 +601,7 @@ mod tests {
                 _ctx: &mut FunctionCompileContext,
                 _arguments: ArgumentList,
             ) -> Compiled {
-                Ok(OnceFn {}.as_expr())
+                Ok(OnceFn {}.into())
             }
 
             fn examples(&self) -> &'static [Example] {

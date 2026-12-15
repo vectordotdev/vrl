@@ -8,25 +8,29 @@ pub fn remove<'a, T: ValueCollection>(
     mut path_iter: impl Iterator<Item = BorrowedSegment<'a>>,
     prune: bool,
 ) -> Option<(Value, bool)> {
-    match path_iter.next() {
-        None => value.remove_value(key),
-        Some(next_segment) => match (value.get_mut_value(key), next_segment) {
-            (Some(Value::Object(map)), BorrowedSegment::Field(field)) => {
-                let (prev_value, empty) = remove(map, field.as_ref(), path_iter, prune)?;
-                if prune && empty {
-                    value.remove_value(key);
-                }
-                Some(prev_value)
+    // Only borrow the child mutably when descending into it: doing so for a leaf
+    // would needlessly invalidate the parent's cached JSON size.
+    let Some(segment) = path_iter.next() else {
+        return value
+            .remove_value(key)
+            .map(|prev| (prev, value.is_empty_collection()));
+    };
+    match (value.get_mut_value(key), segment) {
+        (Some(Value::Object(map)), BorrowedSegment::Field(field)) => {
+            let (prev_value, empty) = remove(map, field.as_ref(), path_iter, prune)?;
+            if prune && empty {
+                value.remove_value(key);
             }
-            (Some(Value::Array(array)), BorrowedSegment::Index(index)) => {
-                let (prev_value, empty) = remove(array, &index, path_iter, prune)?;
-                if prune && empty {
-                    value.remove_value(key);
-                }
-                Some(prev_value)
+            Some(prev_value)
+        }
+        (Some(Value::Array(array)), BorrowedSegment::Index(index)) => {
+            let (prev_value, empty) = remove(array, &index, path_iter, prune)?;
+            if prune && empty {
+                value.remove_value(key);
             }
-            _ => return None,
-        },
+            Some(prev_value)
+        }
+        _ => return None,
     }
     .map(|prev| (prev, value.is_empty_collection()))
 }

@@ -5,9 +5,10 @@ pub use super::value::regex::ValueRegex;
 #[allow(clippy::module_name_repetitions)]
 pub use iter::{IterItem, ValueIter};
 
+use arrayvec::ArrayString;
 use bytes::{Bytes, BytesMut};
 use bytestring::ByteString;
-use chrono::{DateTime, SecondsFormat, Utc};
+use chrono::{DateTime, Datelike, Timelike, Utc};
 use ordered_float::NotNan;
 use std::borrow::Cow;
 use std::{
@@ -24,6 +25,7 @@ pub use object_map::*;
 mod crud;
 mod display;
 mod iter;
+mod json_size;
 mod path;
 mod regex;
 
@@ -337,10 +339,142 @@ pub fn simdutf_bytes_utf8_lossy(v: &[u8]) -> Cow<'_, str> {
     )
 }
 
+/// Bytes needed for the longest `chrono::DateTime<Utc>` RFC 3339 timestamp:
+/// `+262142-12-31T23:59:60.999999999Z` (33 bytes, rounded up to 36).
+const TIMESTAMP_BUFFER_LEN: usize = 36;
+
+/// ASCII digits, indexed by their value.
+const DIGITS: &str = "0123456789";
+
+/// `00`..`99` as ASCII digit pairs, indexed by `2 * value`.
+const DIGIT_PAIRS: &str = concat!(
+    "00010203040506070809",
+    "10111213141516171819",
+    "20212223242526272829",
+    "30313233343536373839",
+    "40414243444546474849",
+    "50515253545556575859",
+    "60616263646566676869",
+    "70717273747576777879",
+    "80818283848586878889",
+    "90919293949596979899",
+);
+
+#[inline]
+fn push_digit(buffer: &mut ArrayString<TIMESTAMP_BUFFER_LEN>, value: u32) {
+    let offset = value as usize;
+    buffer.push_str(&DIGITS[offset..=offset]);
+}
+
+#[inline]
+fn push_pair(buffer: &mut ArrayString<TIMESTAMP_BUFFER_LEN>, value: u32) {
+    let offset = value as usize * 2;
+    buffer.push_str(&DIGIT_PAIRS[offset..offset + 2]);
+}
+
+#[inline]
+fn push_three(buffer: &mut ArrayString<TIMESTAMP_BUFFER_LEN>, value: u32) {
+    push_digit(buffer, value / 100);
+    push_pair(buffer, value % 100);
+}
+
+/// Stack-allocated RFC 3339 (`SecondsFormat::AutoSi`, `use_z = true`) representation of a
+/// `DateTime<Utc>`. Handles every timestamp representable by `chrono`, including leap seconds
+/// and years outside `0000..=9999`, with zero heap allocations.
+///
+/// Adapted from `chrono::format::formatting::write_rfc3339`
+/// (<https://github.com/chronotope/chrono/blob/v0.4.45/src/format/formatting.rs>),
+/// Copyright (c) 2014-2026 Kang Seonghoon and contributors, dual-licensed under MIT OR Apache-2.0.
+pub(crate) struct FormattedTimestamp {
+    buffer: ArrayString<TIMESTAMP_BUFFER_LEN>,
+}
+
+impl FormattedTimestamp {
+    /// Formats `timestamp` identically to
+    /// `timestamp.to_rfc3339_opts(SecondsFormat::AutoSi, true)`.
+    #[inline]
+    #[must_use]
+    pub(crate) fn new(timestamp: &DateTime<Utc>) -> Self {
+        let mut buffer = ArrayString::new();
+
+        let dt = timestamp.naive_utc();
+        let date = dt.date();
+        let year = date.year();
+
+        if (0..=9_999).contains(&year) {
+            let year = year.cast_unsigned();
+            push_pair(&mut buffer, year / 100);
+            push_pair(&mut buffer, year % 100);
+        } else {
+            // ISO 8601 requires an explicit sign and at least 4 digits for out-of-range years,
+            // matching chrono's `write!(w, "{year:+05}")`.
+            buffer.push_str(if year < 0 { "-" } else { "+" });
+            let mut abs_year = year.unsigned_abs();
+            let mut digits = [0u32; 10];
+            let mut count = 0;
+            while abs_year > 0 || count < 4 {
+                digits[count] = abs_year % 10;
+                abs_year /= 10;
+                count += 1;
+            }
+            while count > 0 {
+                count -= 1;
+                push_digit(&mut buffer, digits[count]);
+            }
+        }
+
+        buffer.push_str("-");
+        push_pair(&mut buffer, date.month());
+        buffer.push_str("-");
+        push_pair(&mut buffer, date.day());
+        buffer.push_str("T");
+
+        let time = dt.time();
+        let mut second = time.second();
+        let mut nanoseconds = time.nanosecond();
+        if nanoseconds >= 1_000_000_000 {
+            second += 1;
+            nanoseconds -= 1_000_000_000;
+        }
+
+        push_pair(&mut buffer, time.hour());
+        buffer.push_str(":");
+        push_pair(&mut buffer, time.minute());
+        buffer.push_str(":");
+        push_pair(&mut buffer, second);
+
+        if nanoseconds != 0 {
+            buffer.push_str(".");
+            if nanoseconds.is_multiple_of(1_000_000) {
+                push_three(&mut buffer, nanoseconds / 1_000_000);
+            } else if nanoseconds.is_multiple_of(1_000) {
+                let micros = nanoseconds / 1_000;
+                push_three(&mut buffer, micros / 1_000);
+                push_three(&mut buffer, micros % 1_000);
+            } else {
+                push_three(&mut buffer, nanoseconds / 1_000_000);
+                let remainder = nanoseconds % 1_000_000;
+                push_three(&mut buffer, remainder / 1_000);
+                push_three(&mut buffer, remainder % 1_000);
+            }
+        }
+        buffer.push_str("Z");
+
+        Self { buffer }
+    }
+
+    /// Returns the formatted timestamp slice.
+    #[inline]
+    #[must_use]
+    pub(crate) fn as_str(&self) -> &str {
+        self.buffer.as_str()
+    }
+}
+
 /// Converts a timestamp to a `String`.
 #[must_use]
 pub fn timestamp_to_string(timestamp: &DateTime<Utc>) -> String {
-    timestamp.to_rfc3339_opts(SecondsFormat::AutoSi, true)
+    FormattedTimestamp::new(timestamp).as_str().to_owned()
 }
 
 #[cfg(test)]
