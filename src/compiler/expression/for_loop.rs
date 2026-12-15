@@ -563,7 +563,17 @@ fn expr_matches_control_flow(expr: &Expr, include_nested_for: bool, include_exit
     use crate::compiler::expression::{container::Variant, query::Target, unary};
 
     match expr {
-        Expr::Break(_) | Expr::Continue(_) | Expr::Abort(_) | Expr::Return(_) => include_exits,
+        Expr::Break(_) | Expr::Continue(_) => include_exits,
+        Expr::Abort(abort) => {
+            include_exits
+                || abort.message().is_some_and(|message| {
+                    expr_matches_control_flow(message, include_nested_for, include_exits)
+                })
+        }
+        Expr::Return(ret) => {
+            include_exits
+                || expr_matches_control_flow(ret.expr(), include_nested_for, include_exits)
+        }
         // A nested `for` loop captures jumps from its body, but jumps inside its
         // `iterable` still target the enclosing `for` loop. When evaluating with a
         // shared `LoopEvalContext`, nested `for` loops must also go through
@@ -691,7 +701,7 @@ fn eval_function_call_with_ctx(
 ) -> LoopFlow {
     let mut error_state = None;
     let mut caught_return_state = None;
-    let mut info = call.eval_with_arg_mapper(state, |arg, st| {
+    let (mut info, may_fail) = call.eval_with_arg_mapper(state, |arg, st| {
         let flow = eval_loop_expr_inner(arg, st, ctx, track_errors);
         error_state = merge_opt_state(error_state.take(), flow.error_state);
         if let Some(ret_state) = flow.return_state {
@@ -707,10 +717,9 @@ fn eval_function_call_with_ctx(
     if let Some(ret_state) = caught_return_state {
         info.state = info.state.merge(ret_state);
     }
-    // Bang-calls (`foo!(...)`) force `info.result` infallible in `type_info`,
-    // but `FunctionCall::resolve` still returns a catchable `ExpressionError::Error`
-    // at runtime that an enclosing `??` or `ok, err =` can catch.
-    if info.result.is_fallible() || call.is_abort_on_error() {
+    // An enclosing error handler can recover from call failures even when `!`
+    // suppresses the call's static fallibility.
+    if may_fail {
         error_state = merge_opt_state(error_state, Some(state.clone().merge(info.state.clone())));
     }
     LoopFlow {
@@ -4418,15 +4427,99 @@ mod tests {
                     .y = x + 1
                 "#,
             ),
+            (
+                "bang call propagates a return from an array closure as a catchable error",
+                r#"
+                    x = 1
+                    {
+                        for _ in [1] {
+                            x = "s"
+                            for_each!([1]) -> |_, _| { return 1 }
+                            x = 1
+                        }
+                        1 / 0
+                    } ?? null
+                    .y = x + 1
+                "#,
+            ),
+            (
+                "bang-call failure in a loop inside a return operand",
+                r#"
+                    x = 1
+                    {
+                        if true {
+                            return {
+                                for _ in [1] { x = "s"; to_int!("bad"); x = 1 }
+                                0
+                            }
+                        }
+                        1 / 0
+                    } ?? null
+                    .y = x + 1
+                "#,
+            ),
+            (
+                "bang-call failure in a loop inside an abort message",
+                r#"
+                    x = 1
+                    {
+                        if true {
+                            abort {
+                                for _ in [1] { x = "s"; to_int!("bad"); x = 1 }
+                                "stop"
+                            }
+                        }
+                        1 / 0
+                    } ?? null
+                    .y = x + 1
+                "#,
+            ),
         ] {
             let Err(errs) = crate::compiler::compile(source, &fns) else {
                 panic!("expected {label} to widen x and fail compilation");
             };
+            let assignment = source.rfind(".y = x + 1").expect("final assignment");
             assert!(
-                errs.iter().any(|d| d.code == 103),
+                errs.iter().any(|d| {
+                    d.code == codes::ExprCode::FallibleAssignment as usize
+                        && d.labels
+                            .iter()
+                            .any(|label| label.primary && label.span.start() >= assignment)
+                }),
                 "expected {label} to fail with E103 (fallible `x + 1` on integer | string), got: {errs:?}"
             );
         }
+    }
+
+    #[test]
+    fn test_for_infallible_bang_preserves_state_after_error_recovery() {
+        let source = r#"
+            x = 1
+            {
+                for _ in [1] {
+                    x = "s"
+                    upcase!("a")
+                    x = 1
+                }
+                1 / 0
+            } ?? null
+            .y = x + 1
+        "#;
+        let compiled = crate::compiler::compile(source, &crate::stdlib::all())
+            .expect("redundant bang should not widen the error state");
+        assert!(
+            compiled
+                .warnings
+                .iter()
+                .any(|warning| warning.code == codes::CompilerCode::AbortInfallible as usize)
+        );
+
+        let mut target = TargetValue::new(Value::Object(ObjectMap::new()));
+        let mut runtime = Runtime::default();
+        assert_eq!(
+            runtime.resolve(&mut target, &compiled.program, &TimeZone::default()),
+            Ok(Value::from(2)),
+        );
     }
 
     #[test]

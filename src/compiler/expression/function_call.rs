@@ -763,11 +763,6 @@ impl FunctionCall {
         self.speculative_placeholder
     }
 
-    #[must_use]
-    pub(crate) const fn is_abort_on_error(&self) -> bool {
-        self.abort_on_error
-    }
-
     /// Takes the arguments passed and resolves them into the order they are defined
     /// in the function
     /// The error path in this function should never really be hit as the compiler should
@@ -821,11 +816,12 @@ impl FunctionCall {
         Ok(result)
     }
 
+    /// Returns the type info and whether an enclosing handler can catch a call failure.
     pub(crate) fn eval_with_arg_mapper(
         &self,
         state: &TypeState,
         mut eval_arg: impl FnMut(&crate::compiler::expression::Expr, &mut TypeState) -> TypeDef,
-    ) -> TypeInfo {
+    ) -> (TypeInfo, bool) {
         let mut state = state.clone();
 
         if self.speculative_placeholder {
@@ -833,7 +829,8 @@ impl FunctionCall {
                 eval_arg(arg.inner().expr(), &mut state);
             }
             let expr_result = self.expr.apply_type_info(&mut state);
-            return TypeInfo::new(state, expr_result);
+            // A speculative placeholder represents an unvalidated call.
+            return (TypeInfo::new(state, expr_result), true);
         }
 
         // TODO: functions with a closure do not correctly calculate type definitions
@@ -852,19 +849,23 @@ impl FunctionCall {
 
         let mut expr_result = self.expr.apply_type_info(&mut state);
 
-        if arguments_may_fail_type_check {
+        if arguments_may_fail_type_check || self.closure_fallible {
             expr_result = expr_result.fallible();
         }
 
-        if self.closure_fallible {
-            expr_result = expr_result.fallible();
-        }
-
+        // Some closure runners propagate explicit returns as catchable call errors.
+        // Retain that possibility for bang calls even when the closure type is infallible.
+        let may_fail = expr_result.is_fallible()
+            || (self.abort_on_error
+                && self
+                    .closure
+                    .as_ref()
+                    .is_some_and(|closure| !closure.block_type_def.returns().is_never()));
         if self.abort_on_error {
             expr_result = expr_result.infallible();
         }
 
-        TypeInfo::new(state, expr_result)
+        (TypeInfo::new(state, expr_result), may_fail)
     }
 
     #[must_use]
@@ -932,6 +933,7 @@ impl Expression for FunctionCall {
 
     fn type_info(&self, state: &TypeState) -> TypeInfo {
         self.eval_with_arg_mapper(state, crate::compiler::Expression::apply_type_info)
+            .0
     }
 }
 
