@@ -1,0 +1,22 @@
+# result:
+# {"decoded_skipped": "plain", "x": 1, "decoded_reordered": "plain", "y": "s"}
+
+x = "a"
+.decoded_skipped = ""
+for _ in [1] {
+  .decoded_skipped = decode_punycode!("plain", validate: { abort })
+  x = 1
+}
+
+y = 1
+.decoded_reordered = ""
+for _ in [1, 2] {
+  .decoded_reordered = decode_punycode!(validate: { abort }, value: { y = "s"; "plain" })
+}
+
+{
+  "decoded_skipped": .decoded_skipped,
+  "x": x,
+  "decoded_reordered": .decoded_reordered,
+  "y": y,
+}

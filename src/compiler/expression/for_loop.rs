@@ -752,6 +752,10 @@ fn eval_function_call_with_ctx(
     let mut caught_return_state = None;
     let ordered_arguments = call.evaluates_arguments_in_order();
     let mut reaches_call = true;
+    // Functions without a declared evaluation order may evaluate arguments lazily
+    // or out of source order (e.g. `decode_punycode`, `replace`), so accumulate
+    // every normal-returning argument state and keep `normal` active.
+    let mut arg_states = (!ordered_arguments).then(|| state.clone());
     let (mut info, may_fail) = call.eval_with_arg_mapper(state, ordered_arguments, |arg, st| {
         if !reaches_call {
             return TypeDef::never();
@@ -765,6 +769,9 @@ fn eval_function_call_with_ctx(
             error_state = merge_opt_state(error_state.take(), Some(ret_state));
         }
         if let Some(next_state) = flow.normal {
+            if let Some(acc) = arg_states.take() {
+                arg_states = Some(acc.merge(next_state.clone()));
+            }
             *st = next_state;
         } else if ordered_arguments {
             reaches_call = false;
@@ -777,13 +784,22 @@ fn eval_function_call_with_ctx(
     // An enclosing handler can recover from a call failure even when `!`
     // suppresses static fallibility. A callback may also abort after writing
     // to variables or the target, without reporting a fallible return type.
+    // For unordered functions, any failing or returning argument can execute
+    // after a sibling argument's mutation, even if a later argument overwrites
+    // `*st` or the callee itself is infallible.
     let aborting_closure = (track_errors && reaches_call)
         .then(|| call.closure())
         .flatten()
         .map(LoopFootprint::for_closure)
         .filter(|footprint| footprint.may_abort);
-    if may_fail || aborting_closure.is_some() {
-        let mut recovery_state = state.clone().merge(info.state.clone());
+    if (reaches_call && may_fail)
+        || aborting_closure.is_some()
+        || (!ordered_arguments && error_state.is_some())
+    {
+        let mut recovery_state = match arg_states {
+            Some(acc) => acc.merge(info.state.clone()),
+            None => state.clone().merge(info.state.clone()),
+        };
         if let Some(footprint) = aborting_closure {
             footprint.widen_written_state(&mut recovery_state);
         }
@@ -794,6 +810,8 @@ fn eval_function_call_with_ctx(
     } else {
         info.result.with_kind(Kind::never())
     };
+    // Preserve `normal: Some(info.state)` for unordered calls even if an argument
+    // diverges in source order, since lazy callees may skip that argument at runtime.
     LoopFlow {
         normal: reaches_call.then_some(info.state),
         break_state: None,
@@ -4935,6 +4953,300 @@ mod tests {
             errs.iter()
                 .any(|d| d.code == codes::CompilerCode::InvalidParentPathSegment as usize),
             "expected E642 InvalidParentPathSegment, got: {errs:?}"
+        );
+    }
+
+    fn assert_compile_primary_diag(
+        label: &str,
+        source: &str,
+        fns: &[Box<dyn crate::compiler::Function>],
+        code: usize,
+        needle: &str,
+        needle_offset: usize,
+    ) {
+        let Err(errs) = crate::compiler::compile(source, fns) else {
+            panic!("expected {label} to fail compilation");
+        };
+        let expected_start = source.rfind(needle).expect("diagnostic anchor") + needle_offset;
+        assert!(
+            errs.iter().any(|d| {
+                d.code == code
+                    && d.labels
+                        .iter()
+                        .any(|lbl| lbl.primary && lbl.span.start() == expected_start)
+            }),
+            "expected {label} to fail with E{code} at offset {expected_start}, got: {errs:?}"
+        );
+    }
+
+    fn assert_compiles_to(
+        label: &str,
+        source: &str,
+        fns: &[Box<dyn crate::compiler::Function>],
+        expected: Value,
+    ) {
+        let compiled = crate::compiler::compile(source, fns)
+            .unwrap_or_else(|err| panic!("expected {label} to compile: {err:?}"));
+        let mut target = TargetValue::new(Value::Object(ObjectMap::new()));
+        let mut runtime = Runtime::default();
+        assert_eq!(
+            runtime.resolve(&mut target, &compiled.program, &TimeZone::default()),
+            Ok(expected),
+            "unexpected runtime result for {label}"
+        );
+    }
+
+    fn assert_reordered_error_recovery_cases(fns: &[Box<dyn crate::compiler::Function>]) {
+        for (label, source) in [
+            (
+                "3-arg replace intermediate sibling mutation before later arg overwrite",
+                r#"
+                    y = "s"
+                    {
+                        for _ in [1] {
+                            replace(with: { to_int!("bad"); "x" }, value: { y = 1; "hello" }, pattern: { y = "s"; "a" })
+                            y = "s"
+                        }
+                        1 / 0
+                    } ?? null
+                    snakecase(y)
+                "#,
+            ),
+            (
+                "2-arg unordered call bang error in arg 0 preserves arg 1 mutation",
+                r#"
+                    y = "s"
+                    {
+                        for _ in [1] {
+                            replace(with: { to_int!("bad"); "x" }, value: { y = 1; "hello" }, pattern: "a")
+                            y = "s"
+                        }
+                        1 / 0
+                    } ?? null
+                    snakecase(y)
+                "#,
+            ),
+            (
+                "2-arg unordered call return in arg 0 preserves arg 1 mutation",
+                r#"
+                    y = "s"
+                    {
+                        for _ in [1] {
+                            replace(with: { return 0 }, value: { y = 1; "hello" }, pattern: "a")
+                            y = "s"
+                        }
+                        1 / 0
+                    } ?? null
+                    snakecase(y)
+                "#,
+            ),
+            (
+                "reordered bang-call error in for-loop caught by ok, err =",
+                r#"
+                    y = "s"
+                    ok, err = {
+                        for _ in [1] {
+                            replace(with: { to_int!("bad"); "x" }, value: { y = 1; "hello" }, pattern: { y = "s"; "a" })
+                            y = "s"
+                        }
+                        1 / 0
+                    }
+                    .z = [ok, err]
+                    snakecase(y)
+                "#,
+            ),
+        ] {
+            assert_compile_primary_diag(
+                label,
+                source,
+                fns,
+                codes::ExprCode::InvalidArgumentKind as usize,
+                "snakecase(y)",
+                "snakecase(".len(),
+            );
+        }
+    }
+
+    fn assert_ordered_call_precision_preserved(fns: &[Box<dyn crate::compiler::Function>]) {
+        let ordered_abort_check = r#"
+            x = 1
+            for _ in [1, 2] {
+                .y = x + 1
+                contains({ abort }, { x = "s"; "a" })
+            }
+        "#;
+        assert!(
+            crate::compiler::compile(ordered_abort_check, fns).is_ok(),
+            "expected ordered contains({{ abort }}, ...) to preserve precision: {:?}",
+            crate::compiler::compile(ordered_abort_check, fns).err()
+        );
+        assert_compiles_to(
+            "ordered contains argument error excludes later arg writes",
+            r#"
+                y = "s"
+                {
+                    for _ in [1] {
+                        contains(value: { to_int!("bad"); "a" }, substring: { y = 1; "b" })
+                        y = "s"
+                    }
+                    1 / 0
+                } ?? null
+                snakecase(y)
+            "#,
+            fns,
+            Value::from("s"),
+        );
+    }
+
+    #[test]
+    fn test_for_reordered_error_recovery_preserves_sibling_mutations() {
+        let fns = crate::stdlib::all();
+
+        assert_reordered_error_recovery_cases(&fns);
+
+        // Negative control: non-failing infallible call arguments preserve `y = "s"` precision.
+        assert_compiles_to(
+            "non-failing infallible call",
+            r#"
+                y = "s"
+                {
+                    for _ in [1] {
+                        replace(with: { "x" }, value: { y = 1; "hello" }, pattern: "a")
+                        y = "s"
+                    }
+                    1 / 0
+                } ?? null
+                snakecase(y)
+            "#,
+            &fns,
+            Value::from("s"),
+        );
+
+        // Ordered-function precision checks: `Contains::evaluates_arguments_in_order() == true`
+        // prevents mutations in arguments after an abort or earlier argument failure from leaking.
+        assert_ordered_call_precision_preserved(&fns);
+    }
+
+    #[test]
+    fn test_for_divergent_argument_soundness_invariants() {
+        let fns = crate::stdlib::all();
+        let tz = TimeZone::default();
+
+        // Runtime proofs: skipped `validate: { abort }` lets subsequent statements run, and
+        // reordered `value` runs even when `validate: { abort }` precedes it in source order.
+        for (label, source, expected) in [
+            (
+                "skipped validate: { abort } allows x = 1",
+                r#"
+                    x = "a"
+                    for _ in [1] {
+                        decode_punycode!("plain", validate: { abort })
+                        x = 1
+                    }
+                    x
+                "#,
+                Value::from(1),
+            ),
+            (
+                "reordered value runs before skipped validate: { abort }",
+                r#"
+                    x = 1
+                    for _ in [1, 2] {
+                        decode_punycode!(validate: { abort }, value: { x = "s"; "plain" })
+                    }
+                    x
+                "#,
+                Value::from("s"),
+            ),
+        ] {
+            let compiled = crate::compiler::compile(source, &fns)
+                .unwrap_or_else(|err| panic!("expected {label} to compile: {err:?}"));
+            let mut target = TargetValue::new(Value::Object(ObjectMap::new()));
+            let mut runtime = Runtime::default();
+            assert_eq!(
+                runtime.resolve(&mut target, &compiled.program, &tz),
+                Ok(expected),
+                "unexpected runtime result for {label}"
+            );
+        }
+
+        // Compile-time E110 proof: `snakecase(x)` after skipped `validate: { abort }` + `x = 1`
+        // must be rejected rather than treated as unreachable.
+        let skipped_validate_then_int = r#"
+            x = "a"
+            for _ in [1] {
+                decode_punycode!("plain", validate: { abort })
+                x = 1
+            }
+            snakecase(x)
+        "#;
+        assert_compile_primary_diag(
+            "snakecase(x) after skipped validate: { abort } + x = 1",
+            skipped_validate_then_int,
+            &fns,
+            codes::ExprCode::InvalidArgumentKind as usize,
+            "snakecase(x)",
+            "snakecase(".len(),
+        );
+
+        // Compile-time E103 proof: reordered `validate: { abort }, value: { x = "s"; "plain" }`
+        // still feeds the loop back-edge.
+        let reordered_validate_value = r#"
+            x = 1
+            for _ in [1, 2] {
+                .y = x + 1
+                decode_punycode!(validate: { abort }, value: { x = "s"; "plain" })
+            }
+        "#;
+        assert_compile_primary_diag(
+            "reordered validate: { abort }, value: { x = \"s\"; \"plain\" }",
+            reordered_validate_value,
+            &fns,
+            codes::ExprCode::FallibleAssignment as usize,
+            "x + 1",
+            0,
+        );
+    }
+
+    #[test]
+    fn test_for_divergent_argument_mutation_boundaries() {
+        let fns = crate::stdlib::all();
+        let tz = TimeZone::default();
+
+        // Diverging argument's own mutation is excluded when skipped at runtime,
+        // so `snakecase(x)` remains valid and returns `"a"`.
+        let skipped_arg_own_mutation = r#"
+            x = "a"
+            for _ in [1] {
+                decode_punycode!("plain", validate: { x = 1; abort })
+            }
+            snakecase(x)
+        "#;
+        let compiled_own_mut = crate::compiler::compile(skipped_arg_own_mutation, &fns)
+            .expect("expected diverging argument's own mutation not to leak");
+        let mut target = TargetValue::new(Value::Object(ObjectMap::new()));
+        let mut runtime = Runtime::default();
+        assert_eq!(
+            runtime.resolve(&mut target, &compiled_own_mut.program, &tz),
+            Ok(Value::from("a")),
+        );
+
+        // Mutation in an earlier non-diverging argument before a skipped aborting argument
+        // remains visible after the call (`snakecase(x)` rejected with E110).
+        let earlier_arg_before_abort = r#"
+            x = "a"
+            for _ in [1] {
+                decode_punycode!({ x = 1; "plain" }, validate: { abort })
+            }
+            snakecase(x)
+        "#;
+        assert_compile_primary_diag(
+            "earlier non-diverging arg mutation before skipped validate: { abort }",
+            earlier_arg_before_abort,
+            &fns,
+            codes::ExprCode::InvalidArgumentKind as usize,
+            "snakecase(x)",
+            "snakecase(".len(),
         );
     }
 }
