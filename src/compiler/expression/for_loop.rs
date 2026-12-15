@@ -698,16 +698,20 @@ pub(crate) fn program_type_info(block: &Block, state: &TypeState) -> TypeInfo {
         return block.type_info(state);
     }
 
-    // Give independent root expressions their own loop analysis budget.
+    // Give independent root expressions their own loop analysis budget, and track
+    // uncaught runtime-error / abort exit states for the final program schema.
     let flow = eval_loop_sequence(
         block.exprs(),
         state,
         &mut LoopEvalContext::new(),
-        false,
+        true,
         true,
     );
-    let final_state = merge_opt_state(flow.normal, flow.return_state)
-        .unwrap_or_else(|| block.type_info(state).state);
+    let final_state = merge_opt_state(
+        flow.normal,
+        merge_opt_state(flow.return_state, flow.error_state),
+    )
+    .unwrap_or_else(|| block.type_info(state).state);
     TypeInfo::new(final_state, flow.result)
 }
 

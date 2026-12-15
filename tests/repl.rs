@@ -114,3 +114,58 @@ fn help_lists_commands_and_reports_unknown_documentation_topics() {
         "{stdout}"
     );
 }
+
+#[test]
+fn abort_and_error_in_for_loop_update_repl_type_state() {
+    for (label, script) in [
+        (
+            "for-loop return then abort",
+            ".foo = 1\nfor _ in [] { .foo = \"s\"; return 0 }; .foo = 2; abort\nsnakecase(.foo)\n.foo",
+        ),
+        (
+            "for-loop body abort",
+            ".foo = \"a\"\nfor _ in [1] { .foo = 2; abort }\nsnakecase(.foo)\n.foo",
+        ),
+        (
+            "for-loop bang failure before overwrite",
+            ".foo = \"a\"\nfor _ in [1] { .foo = 2; to_int!(\"bad\"); .foo = \"a\" }\nsnakecase(.foo)\n.foo",
+        ),
+        (
+            "for-loop conditional abort before overwrite",
+            ".foo = \"a\"\nfor _ in [1] { if true { .foo = 2; abort }; .foo = \"a\" }\nsnakecase(.foo)\n.foo",
+        ),
+        (
+            "for-loop aborting closure before overwrite",
+            ".foo = \"a\"\nfor _ in [1] { for_each([1]) -> |_, _| { .foo = 2; abort }; .foo = \"a\" }\nsnakecase(.foo)\n.foo",
+        ),
+        (
+            "for-loop iterable abort",
+            ".foo = \"a\"\nfor _ in { .foo = 2; abort } { null }\nsnakecase(.foo)\n.foo",
+        ),
+        (
+            "for-loop return then abort with message block",
+            ".foo = 1\nfor _ in [] { .foo = \"s\"; return 0 }; abort { .foo = 2; \"stop\" }\nsnakecase(.foo)\n.foo",
+        ),
+    ] {
+        let stdout = run_vrl_repl(Some(script), &["-q"]);
+        assert!(
+            stdout.contains("E110") || stdout.contains("invalid argument type"),
+            "{label}: expected E110 diagnostic, got:\n{stdout}"
+        );
+        assert!(
+            stdout.ends_with("2\n\n"),
+            "{label}: expected .foo to retain 2, got:\n{stdout}"
+        );
+    }
+
+    let infallible_stdout = run_vrl_repl(
+        Some(
+            ".foo = \"helloWorld\"\nfor _ in [1] { .foo = 2; upcase!(\"a\"); .foo = \"helloWorld\" }\nsnakecase(.foo)",
+        ),
+        &["-q"],
+    );
+    assert_eq!(
+        infallible_stdout,
+        "\"helloWorld\"\n\nnull\n\n\"hello_world\"\n\n"
+    );
+}

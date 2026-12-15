@@ -72,8 +72,11 @@ pub struct ProgramInfo {
 mod tests {
     use indoc::indoc;
 
-    use crate::compiler::{TargetValue, TimeZone, compile, runtime::Runtime};
+    use crate::compiler::{
+        CompileConfig, TargetValue, TimeZone, codes, compile, compile_with_state, runtime::Runtime,
+    };
     use crate::owned_value_path;
+    use crate::parser::ast::Ident;
     use crate::value::{Kind, ObjectMap, Value};
 
     #[test]
@@ -163,5 +166,157 @@ mod tests {
                 Some(&Value::from("s"))
             );
         }
+    }
+
+    #[test]
+    fn final_type_info_preserves_loop_state_on_uncaught_abort_and_error() {
+        let fns = crate::stdlib::all();
+
+        for (label, source) in [
+            (
+                "for-loop return then abort",
+                r#".foo = 1; for _ in [] { .foo = "s"; return 0 }; .foo = 2; abort"#,
+            ),
+            (
+                "for-loop body abort",
+                r#".foo = "a"; for _ in [1] { .foo = 2; abort }"#,
+            ),
+            (
+                "for-loop bang failure before overwrite",
+                r#".foo = "a"; for _ in [1] { .foo = 2; to_int!("bad"); .foo = "a" }"#,
+            ),
+            (
+                "for-loop conditional abort before overwrite",
+                r#".foo = "a"; for _ in [1] { if true { .foo = 2; abort }; .foo = "a" }"#,
+            ),
+            (
+                "for-loop aborting closure before overwrite",
+                r#".foo = "a"; for _ in [1] { for_each([1]) -> |_, _| { .foo = 2; abort }; .foo = "a" }"#,
+            ),
+            (
+                "for-loop iterable abort",
+                r#".foo = "a"; for _ in { .foo = 2; abort } { null }"#,
+            ),
+            (
+                "for-loop return then abort with message block",
+                r#".foo = 1; for _ in [] { .foo = "s"; return 0 }; abort { .foo = 2; "stop" }"#,
+            ),
+        ] {
+            let compiled = compile(source, &fns)
+                .unwrap_or_else(|err| panic!("{label}: expected compile success, got: {err:?}"));
+            let final_info = compiled.program.final_type_info();
+            let foo_kind = final_info
+                .state
+                .external
+                .target_kind()
+                .at_path(&owned_value_path!("foo"));
+            assert!(
+                foo_kind.contains_integer(),
+                "expected {label} final .foo kind to include integer, got: {foo_kind}"
+            );
+
+            let Err(errs) = compile_with_state(
+                "snakecase(.foo)",
+                &fns,
+                &final_info.state,
+                CompileConfig::default(),
+            ) else {
+                panic!("{label}: expected subsequent snakecase(.foo) to fail compilation");
+            };
+            assert_eq!(
+                errs[0].code,
+                codes::ExprCode::InvalidArgumentKind as usize,
+                "{label}: expected E110, got: {errs:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn final_type_info_negative_controls_do_not_leak_or_overwiden() {
+        let fns = crate::stdlib::all();
+
+        for (label, source) in [
+            (
+                "continuing x + 1 after loop with abort",
+                r#"x = 1; for _ in [] { x = "s"; abort }; x + 1"#,
+            ),
+            (
+                "continuing snakecase after loop with body abort",
+                r#".foo = "a"; for _ in [1] { .foo = 2; abort }; snakecase(.foo)"#,
+            ),
+        ] {
+            let res = compile(source, &fns);
+            assert!(
+                res.is_ok(),
+                "{label}: expected compilation to succeed, got: {:?}",
+                res.err()
+            );
+        }
+
+        for (label, source, expected_kind) in [
+            (
+                "statically infallible bang call does not widen",
+                r#".foo = "a"; for _ in [1] { .foo = 2; upcase!("a"); .foo = "a" }"#,
+                Kind::bytes(),
+            ),
+            (
+                "coalesced error cleared before overwrite",
+                r#".foo = "a"; for _ in [1] { { .foo = 2; to_int("bad") } ?? null; .foo = "a" }"#,
+                Kind::bytes(),
+            ),
+            (
+                "infallible assignment error cleared before overwrite",
+                r#".foo = "a"; for _ in [1] { _, _err = { .foo = 2; to_int("bad") }; .foo = "a" }"#,
+                Kind::bytes(),
+            ),
+            (
+                "infallible assignment abort-after-fallible cleared before overwrite",
+                r#".foo = "a"; for _ in [1] { _, _err = { if false { 1 / 0 }; .foo = 2; abort }; .foo = "a" }"#,
+                Kind::bytes(),
+            ),
+            (
+                "coalesced error keeps exact recovery union",
+                r#".foo = "a"; for _ in [1] { { .foo = 2; to_int("bad"); .foo = "a" } ?? null }"#,
+                Kind::bytes().or_integer(),
+            ),
+        ] {
+            let compiled = compile(source, &fns)
+                .unwrap_or_else(|err| panic!("{label}: compile failed: {err:?}"));
+            let foo_kind = compiled
+                .program
+                .final_type_info()
+                .state
+                .external
+                .target_kind()
+                .at_path(&owned_value_path!("foo"));
+            assert_eq!(foo_kind, expected_kind, "{label}");
+        }
+
+        let compiled_pattern =
+            compile(r#"x = 1; for x in [1] { x = "s"; abort }"#, &fns).expect("compiles");
+        let x_kind = compiled_pattern
+            .program
+            .final_type_info()
+            .state
+            .local
+            .variable(&Ident::new("x"))
+            .expect("x in final state")
+            .type_def
+            .kind()
+            .clone();
+        assert_eq!(x_kind, Kind::integer());
+
+        let compiled_scoped =
+            compile(r#"for _ in [1] { y = "s"; abort }"#, &fns).expect("compiles");
+        assert!(
+            compiled_scoped
+                .program
+                .final_type_info()
+                .state
+                .local
+                .variable(&Ident::new("y"))
+                .is_none(),
+            "loop-local variable y must not leak into final_type_info"
+        );
     }
 }
