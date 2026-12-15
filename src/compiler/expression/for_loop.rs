@@ -1079,8 +1079,13 @@ fn eval_loop_expr_inner(
             } else {
                 let mut returns = lhs_def.returns().clone();
                 returns.merge_keep(rhs_def.returns().clone(), false);
+                let fallible = if op.opcode == Opcode::Err {
+                    rhs_def.is_fallible()
+                } else {
+                    lhs_def.is_fallible() || rhs_def.is_fallible()
+                };
                 TypeDef::never()
-                    .maybe_fallible(lhs_def.is_fallible() || rhs_def.is_fallible())
+                    .maybe_fallible(fallible)
                     .with_returns(returns)
             };
             let mut error_state = if op.opcode == Opcode::Err {
@@ -5248,5 +5253,77 @@ mod tests {
             "snakecase(x)",
             "snakecase(".len(),
         );
+    }
+
+    #[test]
+    fn test_for_coalesce_diverging_paths() {
+        // 1. Both coalesce paths diverge via loop control: LHS error is caught and consumed.
+        assert_compiles_to(
+            "diverging lhs error caught by diverging rhs continue",
+            "for _ in [1] { { 1 / 0; break } ?? { continue } }",
+            &[],
+            Value::Null,
+        );
+
+        // 2. Verify runtime actually executes the continue/break RHS path after catching LHS error.
+        assert_compiles_to(
+            "diverging lhs continue caught by rhs assignment and break",
+            "x = 0; for _ in [1, 2] { { 1 / 0; continue } ?? { x = x + 1; break } }; x",
+            &[],
+            Value::from(1),
+        );
+        assert_compiles_to(
+            "diverging lhs break caught by rhs assignment and continue across all iterations",
+            "x = 0; for _ in [1, 2] { { 1 / 0; break } ?? { x = x + 1; continue } }; x",
+            &[],
+            Value::from(2),
+        );
+
+        // 3. Negative guard 1: RHS fallibility is NOT consumed by `??`.
+        assert_compile_primary_diag(
+            "rhs fallible expression in diverging coalesce",
+            "for _ in [1] { { 1 / 0; break } ?? { 1 / 0; continue } }",
+            &[],
+            codes::ExprCode::FallibleExpression as usize,
+            "1 / 0",
+            0,
+        );
+
+        // 4. Negative guard 2: Non-`??` operators do NOT consume LHS fallibility.
+        assert_compile_primary_diag(
+            "non-coalesce || preserves lhs fallibility when both paths diverge",
+            "for _ in [1] { { 1 / 0; break } || { continue } }",
+            &[],
+            codes::ExprCode::FallibleExpression as usize,
+            "1 / 0",
+            0,
+        );
+
+        // 5. Diverging LHS with no error_state (`{ break } ?? { continue }`) stays rejected as unnecessary coalesce.
+        assert_compile_primary_diag(
+            "infallible diverging lhs in coalesce",
+            "for _ in [1] { { break } ?? { continue } }",
+            &[],
+            codes::CompilerCode::UnnecessaryCoalesce as usize,
+            "{ break }",
+            0,
+        );
+
+        // 6. Diverging return paths in coalesce also consume LHS fallibility and preserve RHS return type.
+        let compiled_ret =
+            crate::compiler::compile("for _ in [1] { { 1 / 0; return 1 } ?? { return 2 } }", &[])
+                .expect("expected diverging return coalesce to compile");
+        assert_eq!(
+            compiled_ret.program.final_type_info().result.returns(),
+            &Kind::integer()
+        );
+        let mut target = TargetValue::new(Value::Object(ObjectMap::new()));
+        let mut state = RuntimeState::default();
+        let tz = TimeZone::default();
+        let mut ctx = Context::new(&mut target, &mut state, &tz);
+        assert!(matches!(
+            compiled_ret.program.resolve(&mut ctx),
+            Err(ExpressionError::Return { value, .. }) if value == Value::from(2)
+        ));
     }
 }
