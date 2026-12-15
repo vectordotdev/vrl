@@ -71,6 +71,12 @@ pub trait Function: Send + Sync + fmt::Debug {
         true
     }
 
+    /// Whether the compiler should warn when a call's result is discarded.
+    /// Functions typically called for their effects can return `false`.
+    fn warn_on_unused_result(&self) -> bool {
+        true
+    }
+
     /// One or more examples demonstrating usage of the function in VRL source
     /// code.
     fn examples(&self) -> &'static [Example];
@@ -385,13 +391,16 @@ impl Parameter {
         kind_from_bits(self.kind)
     }
 
-    #[allow(arithmetic_overflow)]
+    pub(crate) fn array_element_kind(&self) -> Option<Kind> {
+        self.has_element_kind_constraint()
+            .then(|| kind_from_bits(self.element_kind))
+    }
+
     #[must_use]
     pub fn kind(&self) -> Kind {
         let mut kind = self.kind_without_element_constraint();
 
-        if (self.kind & kind::ARRAY) == kind::ARRAY && self.element_kind != kind::ANY {
-            let element = kind_from_bits(self.element_kind);
+        if let Some(element) = self.array_element_kind() {
             kind.add_array(Collection::from_unknown(element));
         }
 
@@ -605,7 +614,7 @@ impl ArgumentList {
             .map(|expr| match expr {
                 Expr::Container(Container {
                     variant: Variant::Object(object),
-                }) => Ok((*object).clone()),
+                }) => Ok(object.into_inner()),
                 expr => Err(Error::UnexpectedExpression {
                     keyword,
                     expected: "object",
@@ -627,7 +636,7 @@ impl ArgumentList {
             .map(|expr| match expr {
                 Expr::Container(Container {
                     variant: Variant::Array(array),
-                }) => Ok((*array).clone()),
+                }) => Ok(array.into_inner()),
                 expr => Err(Error::UnexpectedExpression {
                     keyword,
                     expected: "array",
@@ -650,10 +659,6 @@ impl ArgumentList {
         self.optional_closure()
             .cloned()
             .ok_or(Error::ExpectedFunctionClosure)
-    }
-
-    pub(crate) fn keywords(&self) -> Vec<&'static str> {
-        self.arguments.keys().copied().collect::<Vec<_>>()
     }
 
     pub(crate) fn insert(&mut self, k: &'static str, v: Expr) {

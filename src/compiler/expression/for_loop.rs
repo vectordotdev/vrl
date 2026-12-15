@@ -4390,13 +4390,13 @@ mod tests {
             r#"contains(substring: { x = "s"; "a" }, value: { abort })"#,
         ] {
             let source = format!(
-                r#"
+                r"
                     x = 1
                     for _ in [1, 2] {{
                         .y = x + 1
                         {call}
                     }}
-                "#,
+                ",
             );
             let program = crate::compiler::compile(&source, &functions)
                 .unwrap_or_else(|error| panic!("{call}: {error:?}"))
@@ -4435,15 +4435,26 @@ mod tests {
         );
     }
 
+    fn assert_catchable_exits_widen_loop_state(cases: &[(&str, &str)]) {
+        let fns = crate::stdlib::all();
+        for (label, source) in cases {
+            let Err(errs) = crate::compiler::compile(source, &fns) else {
+                panic!("expected {label} to widen x and fail compilation");
+            };
+            assert!(
+                errs.iter().any(|d| d.code == 103),
+                "expected {label} to fail with E103 (fallible `x + 1` on integer | string), got: {errs:?}"
+            );
+        }
+    }
+
     #[test]
     fn test_for_catchable_exits_inside_arguments_and_blocks_widen_loop_state() {
-        let fns = crate::stdlib::all();
-
         // Soundness: `return` inside a function argument is converted by `FunctionCall::resolve`
         // into a catchable runtime error, so `??` can catch it and leak `x = "s"` to iteration 2
         // (and to the `??` fallback RHS). Dead code after `return` must not erase `x = "s"`,
         // and fallible expressions before `abort` caught by `??` or `ok, err =` must also widen.
-        for (label, source) in [
+        assert_catchable_exits_widen_loop_state(&[
             (
                 "direct return in fallible call arg",
                 r#"
@@ -4540,15 +4551,7 @@ mod tests {
                     .y = x + 1
                 "#,
             ),
-        ] {
-            let Err(errs) = crate::compiler::compile(source, &fns) else {
-                panic!("expected {label} to widen x and fail compilation");
-            };
-            assert!(
-                errs.iter().any(|d| d.code == 103),
-                "expected {label} to fail with E103 (fallible `x + 1` on integer | string), got: {errs:?}"
-            );
-        }
+        ]);
     }
 
     #[test]

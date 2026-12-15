@@ -85,7 +85,7 @@ impl Function for RandomInt {
                 })?;
         }
 
-        Ok(RandomIntFn { min, max }.as_expr())
+        Ok(RandomIntFn { min, max }.into())
     }
 }
 

@@ -6,7 +6,7 @@ use crate::compiler::{
     Context, Expression, TypeDef,
     expression::{self, Expr, Resolved},
     parser::{Node, ast},
-    value::{ValueError, VrlValueArithmetic},
+    value::ValueError,
 };
 use crate::diagnostic::{DiagnosticMessage, Label, Note, Span, Urls};
 use crate::value::Value;
@@ -302,10 +302,10 @@ impl Expression for Op {
             Sub => lhs.try_sub(rhs),
             Eq => Ok(lhs.eq_lossy(&rhs).into()),
             Ne => Ok((!lhs.eq_lossy(&rhs)).into()),
-            Gt => lhs.try_gt(rhs),
-            Ge => lhs.try_ge(rhs),
-            Lt => lhs.try_lt(rhs),
-            Le => lhs.try_le(rhs),
+            Gt => lhs.try_gt(&rhs),
+            Ge => lhs.try_ge(&rhs),
+            Lt => lhs.try_lt(&rhs),
+            Le => lhs.try_le(&rhs),
             Merge => lhs.try_merge(rhs),
             And | Or | Err => unreachable!(),
         }
@@ -334,11 +334,10 @@ impl Expression for Op {
 
     fn type_info(&self, state: &TypeState) -> TypeInfo {
         use ast::Opcode::{Add, And, Div, Eq, Err, Ge, Gt, Le, Lt, Merge, Mul, Ne, Or, Sub};
-        let original_state = state.clone();
+        let lhs_value = self.lhs.resolve_constant(state);
 
         let mut state = state.clone();
         let lhs_def = self.lhs.apply_type_info(&mut state);
-        let lhs_value = self.lhs.resolve_constant(&original_state);
 
         // TODO: this is incorrect, but matches the existing behavior of the compiler
         // see: https://github.com/vectordotdev/vector/issues/13789
@@ -363,32 +362,32 @@ impl Expression for Op {
                     // lhs is always "false"
                     let result = self.rhs.apply_type_info(&mut state);
                     return TypeInfo::new(state, result);
-                } else if !(lhs_def.contains_null() || lhs_def.contains_boolean())
+                }
+                if !(lhs_def.contains_null() || lhs_def.contains_boolean())
                     || lhs_value == Some(Value::Boolean(true))
                 {
                     // lhs is always "true"; short-circuit without evaluating rhs
                     return TypeInfo::new(state, lhs_def);
-                } else {
-                    // not sure if lhs is true/false, merge both
-                    (maybe_rhs(&mut state), None)
                 }
+                // not sure if lhs is true/false, merge both
+                (maybe_rhs(&mut state), None)
             }
 
             And => {
                 if lhs_def.is_null() || lhs_value == Some(Value::Boolean(false)) {
                     // lhs is always "false"; short-circuit without evaluating rhs
                     return TypeInfo::new(state, TypeDef::boolean());
-                } else if lhs_value == Some(Value::Boolean(true)) {
+                }
+                if lhs_value == Some(Value::Boolean(true)) {
                     // lhs is always "true"
                     let result = self
                         .rhs
                         .apply_type_info(&mut state)
                         .with_kind(crate::value::Kind::boolean());
                     return TypeInfo::new(state, result);
-                } else {
-                    // unknown if lhs is true or false
-                    (maybe_rhs(&mut state), None)
                 }
+                // unknown if lhs is true or false
+                (maybe_rhs(&mut state), None)
             }
 
             Merge | Eq | Ne | Gt | Ge | Lt | Le => (self.rhs.apply_type_info(&mut state), None),

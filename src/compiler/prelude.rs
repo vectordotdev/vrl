@@ -27,7 +27,7 @@ pub use super::{
     },
     state::{self, TypeInfo, TypeState},
     type_def,
-    value::{ValueError, VrlValueArithmetic, VrlValueConvert, kind},
+    value::{ValueError, kind},
 };
 
 #[cfg(feature = "stdlib-base")]

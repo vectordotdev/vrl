@@ -85,6 +85,10 @@ impl Function for Del {
         false
     }
 
+    fn warn_on_unused_result(&self) -> bool {
+        false
+    }
+
     fn parameters(&self) -> &'static [Parameter] {
         PARAMETERS
     }

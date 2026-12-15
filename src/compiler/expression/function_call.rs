@@ -53,10 +53,6 @@ pub(crate) struct CallCompilationResult {
 }
 
 impl<'a> Builder<'a> {
-    pub(crate) fn get_arg_list(&self) -> &ArgumentList {
-        &self.list
-    }
-
     pub(crate) fn supports_break(&self) -> bool {
         self.function
             .closure()
@@ -224,19 +220,21 @@ impl<'a> Builder<'a> {
         }
 
         // Check missing required arguments.
-        function
-            .parameters()
-            .iter()
-            .enumerate()
-            .filter(|(_, p)| p.required)
-            .filter(|(_, p)| !list.keywords().contains(&p.keyword))
-            .try_for_each(|(i, p)| -> Result<_, _> {
-                Err(FunctionCallError::MissingArgument {
-                    call_span,
-                    keyword: p.keyword,
-                    position: i,
+        if let Some((position, parameter)) =
+            function
+                .parameters()
+                .iter()
+                .enumerate()
+                .find(|(_, parameter)| {
+                    parameter.required && !list.arguments.contains_key(parameter.keyword)
                 })
-            })?;
+        {
+            return Err(FunctionCallError::MissingArgument {
+                call_span,
+                keyword: parameter.keyword,
+                position,
+            });
+        }
 
         // Check function closure validity.
         let closure = Self::check_closure(
@@ -482,11 +480,7 @@ impl<'a> Builder<'a> {
 
         let expr = self
             .function
-            .compile(
-                state_before_function_args,
-                &mut compile_ctx,
-                self.list.clone(),
-            )
+            .compile(state_before_function_args, &mut compile_ctx, self.list)
             .map_err(|error| FunctionCallError::Compilation { call_span, error })?;
 
         // Re-insert the external context into the compiler state.
@@ -548,7 +542,11 @@ impl<'a> Builder<'a> {
                 abort_on_error: self.abort_on_error,
                 expr,
                 argument_parameters: self.argument_parameters,
-                evaluates_arguments_in_order: self.function.evaluates_arguments_in_order(),
+                argument_evaluation_order: if self.function.evaluates_arguments_in_order() {
+                    ArgumentEvaluationOrder::ParameterOrder
+                } else {
+                    ArgumentEvaluationOrder::Unspecified
+                },
                 closure_fallible,
                 closure,
                 span: call_span,
@@ -699,12 +697,18 @@ impl Expression for SpeculativePlaceholder {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ArgumentEvaluationOrder {
+    Unspecified,
+    ParameterOrder,
+}
+
 #[derive(Clone)]
 pub struct FunctionCall {
     abort_on_error: bool,
     expr: Box<dyn Expression>,
     argument_parameters: Vec<ArgumentParameter>,
-    evaluates_arguments_in_order: bool,
+    argument_evaluation_order: ArgumentEvaluationOrder,
     closure_fallible: bool,
     // will be used with: https://github.com/vectordotdev/vector/issues/13782
     #[allow(dead_code)]
@@ -741,7 +745,7 @@ impl FunctionCall {
             abort_on_error,
             expr: Box::new(SpeculativePlaceholder { result }),
             argument_parameters: Vec::new(),
-            evaluates_arguments_in_order: false,
+            argument_evaluation_order: ArgumentEvaluationOrder::Unspecified,
             closure_fallible: false,
             closure: None,
             span,
@@ -822,7 +826,10 @@ impl FunctionCall {
     }
 
     pub(crate) const fn evaluates_arguments_in_order(&self) -> bool {
-        self.evaluates_arguments_in_order
+        matches!(
+            self.argument_evaluation_order,
+            ArgumentEvaluationOrder::ParameterOrder
+        )
     }
 
     /// Returns the type info and whether an enclosing handler can catch a call failure.
@@ -1496,7 +1503,7 @@ mod tests {
             _ctx: &mut FunctionCompileContext,
             _arguments: ArgumentList,
         ) -> crate::compiler::function::Compiled {
-            Ok(Fn.as_expr())
+            Ok(Fn.into())
         }
     }
 

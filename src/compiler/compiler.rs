@@ -17,7 +17,7 @@ use crate::diagnostic::{DiagnosticList, DiagnosticMessage};
 use crate::parser::ast::{self, Node, QueryTarget};
 use crate::path::PathPrefix;
 use crate::path::{OwnedTargetPath, OwnedValuePath};
-use crate::prelude::{ArgumentList, expression};
+use crate::prelude::expression;
 use crate::value::Value;
 
 use super::state::TypeState;
@@ -984,14 +984,6 @@ impl<'a> Compiler<'a> {
         Some(target)
     }
 
-    #[allow(clippy::unused_self)]
-    pub(crate) fn check_function_deprecations(
-        &mut self,
-        _func: &FunctionCall,
-        _args: &ArgumentList,
-    ) {
-    }
-
     fn speculative_call_placeholder(
         &self,
         span: crate::diagnostic::Span,
@@ -1114,7 +1106,7 @@ impl<'a> Compiler<'a> {
         // when validation either subsumes it (E630/FallibleArgument) or
         // accepts the call (in which case the function's own fallibility
         // is re-pushed below via `result.error`).
-        let function_info = self
+        let function_call = self
             .consuming_fallibility(|c| {
                 let arguments = c.compile_function_arguments(arguments, state)?;
                 let speculative_args = (c.speculative_loop.depth > 0).then(|| arguments.clone());
@@ -1157,8 +1149,6 @@ impl<'a> Compiler<'a> {
                     }
                 };
 
-                let arg_list = builder.get_arg_list().clone();
-
                 builder
                     .compile(
                         &state_before_function,
@@ -1175,16 +1165,11 @@ impl<'a> Compiler<'a> {
                             self.pending_fallibilities
                                 .push(CompilerError::FunctionCallError(e));
                         }
-                        (arg_list, result.function_call)
+                        result.function_call
                     })
             });
 
-        let compiled = if let Some((args, function)) = function_info {
-            self.check_function_deprecations(&function, &args);
-            Some(function)
-        } else {
-            speculative_placeholder
-        }?;
+        let compiled = function_call.or(speculative_placeholder)?;
 
         // Update the final state using the function expression to make sure it's accurate,
         // accounting for aborting arguments and nested loops via `expr_type_info`.

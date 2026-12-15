@@ -125,7 +125,7 @@ impl Function for ObjectFromArray {
             .optional("keys")
             .map(|keys| ConstOrExpr::new(keys, state));
 
-        Ok(OFAFn { keys, values }.as_expr())
+        Ok(OFAFn { keys, values }.into())
     }
 }
 

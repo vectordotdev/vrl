@@ -232,8 +232,8 @@ impl Function for ParseJson {
                 max_depth,
                 lossy,
             }
-            .as_expr()),
-            None => Ok(ParseJsonFn { value, lossy }.as_expr()),
+            .into()),
+            None => Ok(ParseJsonFn { value, lossy }.into()),
         }
     }
 }

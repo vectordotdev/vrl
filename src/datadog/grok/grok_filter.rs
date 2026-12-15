@@ -1,7 +1,6 @@
 use std::{convert::TryFrom, fmt, num::FpCategory, string::ToString};
 
 use crate::compiler::prelude::Bytes;
-use crate::compiler::value::VrlValueConvert;
 use crate::parsing::query_string::parse_query_string;
 use crate::parsing::ruby_hash::parse_ruby_hash;
 use crate::parsing::xml::{ParseOptions, parse_xml};
