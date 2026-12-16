@@ -49,6 +49,12 @@ impl Function for UuidV7 {
         Category::Random.as_ref()
     }
 
+    fn internal_failure_reasons(&self) -> &'static [&'static str] {
+        &[
+            "`timestamp` cannot be represented in nanoseconds. Result is too large or too small for a 64 bit integer.",
+        ]
+    }
+
     fn return_kind(&self) -> u16 {
         kind::BYTES
     }
@@ -67,13 +73,13 @@ impl Function for UuidV7 {
             },
             example! {
                 title: "Create a UUIDv7 with explicit `now()`",
-                source: "uuid_v7(now())",
+                source: "uuid_v7!(now())",
                 result: Ok("0135ddb4-a444-794c-a7a2-088f260104c0"),
                 deterministic: false,
             },
             example! {
                 title: "Create a UUIDv7 with custom timestamp",
-                source: "uuid_v7(t'2020-12-30T22:20:53.824727Z')",
+                source: "uuid_v7!(t'2020-12-30T22:20:53.824727Z')",
                 result: Ok("0176b5bd-58c0-794c-a7a2-088f260104c0"),
                 deterministic: false,
             },
@@ -109,7 +115,10 @@ impl FunctionExpression for UuidV7Fn {
     }
 
     fn type_def(&self, _: &TypeState) -> TypeDef {
-        TypeDef::bytes().infallible()
+        // Only an explicit `timestamp` can be out of range (`timestamp_nanos_opt` returns
+        // `None` for out-of-range timestamps), so only that form is fallible. The default
+        // `now()` is always representable.
+        TypeDef::bytes().maybe_fallible(self.timestamp.is_some())
     }
 }
 
@@ -119,10 +128,40 @@ mod tests {
     use crate::value::ObjectMap;
     use crate::value::Value;
 
-    test_type_def![default {
-        expr: |_| { UuidV7Fn { timestamp: None } },
-        want: TypeDef::bytes().infallible(),
-    }];
+    test_type_def![
+        default {
+            expr: |_| { UuidV7Fn { timestamp: None } },
+            want: TypeDef::bytes().infallible(),
+        }
+
+        with_timestamp {
+            expr: |_| {
+                UuidV7Fn {
+                    timestamp: Some(
+                        Value::from(
+                            "2020-12-30T22:20:53.824727Z"
+                                .parse::<DateTime<Utc>>()
+                                .unwrap(),
+                        )
+                        .into_expression(),
+                    ),
+                }
+            },
+            want: TypeDef::bytes().fallible(),
+        }
+    ];
+
+    test_function![
+        uuid_v7 => UuidV7;
+
+        timestamp_out_of_range {
+            args: func_args![
+                timestamp: "0001-01-01T00:00:00Z".parse::<DateTime<Utc>>().unwrap()
+            ],
+            want: Err("can't convert out of range timestamp"),
+            tdef: TypeDef::bytes().fallible(),
+        }
+    ];
 
     #[test]
     fn uuid_v7() {

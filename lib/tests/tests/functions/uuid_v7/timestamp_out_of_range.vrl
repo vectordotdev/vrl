@@ -1,0 +1,4 @@
+# result: "function call error for \"uuid_v7\" at (15:47): can't convert out of range timestamp"
+
+_value, err = uuid_v7(t'0001-01-01T00:00:00Z')
+err
