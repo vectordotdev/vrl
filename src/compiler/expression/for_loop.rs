@@ -760,35 +760,41 @@ fn record_arg_exit_states(
     }
 }
 
-/// Re-evaluates unordered call arguments to a bounded fixed point so cross-argument
-/// dependencies in any runtime order converge for error recovery and call fallibility.
-fn iterate_unordered_call_arguments(
-    call: &crate::compiler::expression::FunctionCall,
-    initial_acc: &TypeState,
+const MAX_ISOLATED_MUTATING_ARGS: usize = 8;
+
+/// Converges a subset of call arguments to a bounded fixed point starting from `initial_state`.
+fn converge_argument_subset(
+    args: &[ast::Node<crate::compiler::expression::FunctionArgument>],
+    subset_indices: &[usize],
+    initial_state: &TypeState,
+    subset_footprint: &LoopFootprint,
     ctx: &mut LoopEvalContext,
     track_errors: bool,
-    error_state: &mut Option<TypeState>,
-    caught_return_state: &mut Option<TypeState>,
-) -> (TypeState, TypeDef, bool) {
-    let mut acc = initial_acc.clone();
+) -> (TypeState, bool) {
+    let mut acc = initial_state.clone();
     canonicalize_type_state(&mut acc);
-    let footprint = LoopFootprint::for_call_arguments(call);
+    if subset_indices.is_empty() {
+        return (acc, false);
+    }
+    if let &[only_idx] = subset_indices {
+        let flow = eval_loop_expr_inner(args[only_idx].inner().expr(), &acc, ctx, track_errors);
+        if let Some(next_state) = flow.normal {
+            acc = acc.merge(next_state);
+            canonicalize_type_state(&mut acc);
+        }
+        return (acc, false);
+    }
+
     let mut budget_widened = ctx.is_exhausted();
     if budget_widened {
-        footprint.widen_written_state(&mut acc);
+        subset_footprint.widen_written_state(&mut acc);
     }
     let mut iterations = 0;
 
     loop {
         let mut next_acc = acc.clone();
-        for arg in call.arguments() {
-            let flow = eval_loop_expr_inner(arg.inner().expr(), &acc, ctx, track_errors);
-            record_arg_exit_states(
-                flow.error_state,
-                flow.return_state,
-                error_state,
-                caught_return_state,
-            );
+        for &idx in subset_indices {
+            let flow = eval_loop_expr_inner(args[idx].inner().expr(), &acc, ctx, track_errors);
             if let Some(next_state) = flow.normal {
                 next_acc = next_acc.merge(next_state);
             }
@@ -801,7 +807,7 @@ fn iterate_unordered_call_arguments(
         }
 
         if !ctx.consume_repass() {
-            footprint.widen_written_state(&mut next_acc);
+            subset_footprint.widen_written_state(&mut next_acc);
             acc = next_acc;
             budget_widened = true;
             continue;
@@ -814,16 +820,162 @@ fn iterate_unordered_call_arguments(
         acc = next_acc;
     }
 
-    // Re-check argument type constraints and callee `type_def` under the converged state.
-    let (converged_info, converged_may_fail) = call.eval_with_arg_mapper(&acc, false, |arg, st| {
-        let flow = eval_loop_expr_inner(arg, st, ctx, track_errors);
-        if let Some(next_state) = flow.normal {
-            *st = st.clone().merge(next_state);
-        }
-        flow.result
-    });
+    (acc, budget_widened)
+}
 
-    (acc, converged_info.result, converged_may_fail)
+struct UnorderedArgEvalState<'a> {
+    ctx: &'a mut LoopEvalContext,
+    track_errors: bool,
+    error_state: &'a mut Option<TypeState>,
+    caught_return_state: &'a mut Option<TypeState>,
+    results: Vec<Option<TypeDef>>,
+}
+
+impl UnorderedArgEvalState<'_> {
+    fn eval(&mut self, idx: usize, expr: &Expr, input: &TypeState) -> Option<TypeState> {
+        let flow = eval_loop_expr_inner(expr, input, self.ctx, self.track_errors);
+        record_arg_exit_states(
+            flow.error_state,
+            flow.return_state,
+            self.error_state,
+            self.caught_return_state,
+        );
+        self.results[idx] = Some(flow.result);
+        flow.normal
+    }
+}
+
+fn footprint_for_indices(arg_footprints: &[LoopFootprint], indices: &[usize]) -> LoopFootprint {
+    let mut combined = LoopFootprint::default();
+    for &idx in indices {
+        combined.merge_from(&arg_footprints[idx]);
+    }
+    combined
+}
+
+fn eval_mutating_unordered_args(
+    args: &[ast::Node<crate::compiler::expression::FunctionArgument>],
+    arg_footprints: &[LoopFootprint],
+    mutating_indices: &[usize],
+    initial_state: &TypeState,
+    eval_state: &mut UnorderedArgEvalState<'_>,
+) -> TypeState {
+    let mut final_acc = initial_state.clone();
+    canonicalize_type_state(&mut final_acc);
+
+    if let &[only_mut] = mutating_indices {
+        if let Some(next_state) =
+            eval_state.eval(only_mut, args[only_mut].inner().expr(), initial_state)
+        {
+            final_acc = final_acc.merge(next_state);
+            canonicalize_type_state(&mut final_acc);
+        }
+        return final_acc;
+    }
+
+    if mutating_indices.is_empty() {
+        return final_acc;
+    }
+
+    let full_footprint = footprint_for_indices(arg_footprints, mutating_indices);
+    let (full_acc, full_exhausted) = converge_argument_subset(
+        args,
+        mutating_indices,
+        initial_state,
+        &full_footprint,
+        eval_state.ctx,
+        eval_state.track_errors,
+    );
+    let isolate_siblings = !full_exhausted && mutating_indices.len() <= MAX_ISOLATED_MUTATING_ARGS;
+    if !isolate_siblings {
+        final_acc = full_acc.clone();
+    }
+
+    for &m in mutating_indices {
+        let input_m = if isolate_siblings && !eval_state.ctx.is_exhausted() {
+            let subset: Vec<usize> = mutating_indices
+                .iter()
+                .copied()
+                .filter(|&idx| idx != m)
+                .collect();
+            let subset_footprint = footprint_for_indices(arg_footprints, &subset);
+            converge_argument_subset(
+                args,
+                &subset,
+                initial_state,
+                &subset_footprint,
+                eval_state.ctx,
+                eval_state.track_errors,
+            )
+            .0
+        } else {
+            full_acc.clone()
+        };
+
+        if let Some(next_state) = eval_state.eval(m, args[m].inner().expr(), &input_m) {
+            final_acc = final_acc.merge(next_state);
+        }
+    }
+    canonicalize_type_state(&mut final_acc);
+    final_acc
+}
+
+/// Re-evaluates unordered call arguments without feeding any argument's own output
+/// back into itself (directly or transitively), so sibling dependencies in any
+/// runtime order converge for error recovery and call fallibility.
+fn iterate_unordered_call_arguments(
+    call: &crate::compiler::expression::FunctionCall,
+    initial_state: &TypeState,
+    ctx: &mut LoopEvalContext,
+    track_errors: bool,
+    error_state: &mut Option<TypeState>,
+    caught_return_state: &mut Option<TypeState>,
+) -> (TypeState, TypeDef, bool) {
+    let args = call.arguments();
+    let is_speculative = call.is_speculative_placeholder();
+    let arg_footprints: Vec<LoopFootprint> = args
+        .iter()
+        .map(|arg| LoopFootprint::for_call_arg(arg.inner().expr(), is_speculative))
+        .collect();
+    let mutating_indices: Vec<usize> = arg_footprints
+        .iter()
+        .enumerate()
+        .filter_map(|(idx, fp)| fp.writes_state().then_some(idx))
+        .collect();
+
+    let mut eval_state = UnorderedArgEvalState {
+        ctx,
+        track_errors,
+        error_state,
+        caught_return_state,
+        results: vec![None; args.len()],
+    };
+    let final_acc = eval_mutating_unordered_args(
+        args,
+        &arg_footprints,
+        &mutating_indices,
+        initial_state,
+        &mut eval_state,
+    );
+
+    for (idx, fp) in arg_footprints.iter().enumerate() {
+        if !fp.writes_state() {
+            eval_state.eval(idx, args[idx].inner().expr(), &final_acc);
+        }
+    }
+
+    // Re-check argument type constraints and callee `type_def` under the converged state
+    // without re-evaluating arguments against their own outputs.
+    let (converged_info, converged_may_fail) =
+        call.eval_with_arg_mapper(&final_acc, false, |arg, _st| {
+            call.arguments()
+                .iter()
+                .position(|a| std::ptr::eq(a.inner().expr(), arg))
+                .and_then(|idx| eval_state.results[idx].clone())
+                .expect("every argument was evaluated")
+        });
+
+    (final_acc, converged_info.result, converged_may_fail)
 }
 
 fn eval_function_call_with_ctx(
@@ -855,7 +1007,7 @@ fn eval_function_call_with_ctx(
                 &mut caught_return_state,
             );
             if let Some(next_state) = flow.normal {
-                if next_state != *st {
+                if !ordered_arguments && call.arguments().len() > 1 && next_state != *st {
                     any_arg_mutated = true;
                 }
                 if let Some(acc) = arg_states.take() {
@@ -875,7 +1027,7 @@ fn eval_function_call_with_ctx(
         let (converged_acc, converged_result, converged_may_fail) =
             iterate_unordered_call_arguments(
                 call,
-                acc,
+                state,
                 ctx,
                 track_errors,
                 &mut error_state,
@@ -1437,17 +1589,31 @@ impl LoopFootprint {
         footprint
     }
 
-    fn for_call_arguments(call: &crate::compiler::expression::FunctionCall) -> Self {
+    fn for_call_arg(expr: &Expr, is_speculative: bool) -> Self {
         let mut footprint = Self::default();
-        let mut shadowed = Vec::new();
-        if call.is_speculative_placeholder() {
+        if is_speculative {
             footprint.opaque = true;
             return footprint;
         }
-        for arg in call.arguments() {
-            footprint.visit_expr(arg.inner().expr(), &mut shadowed);
-        }
+        let mut shadowed = Vec::new();
+        footprint.visit_expr(expr, &mut shadowed);
         footprint
+    }
+
+    fn merge_from(&mut self, other: &Self) {
+        self.read_locals.extend(other.read_locals.iter().cloned());
+        self.written_locals
+            .extend(other.written_locals.iter().cloned());
+        self.event.reads |= other.event.reads;
+        self.event.writes |= other.event.writes;
+        self.metadata.reads |= other.metadata.reads;
+        self.metadata.writes |= other.metadata.writes;
+        self.opaque |= other.opaque;
+        self.may_exit_with_error |= other.may_exit_with_error;
+    }
+
+    fn writes_state(&self) -> bool {
+        !self.written_locals.is_empty() || self.event.writes || self.metadata.writes || self.opaque
     }
 
     pub(crate) fn for_expr(for_expr: &For) -> Self {
@@ -5748,6 +5914,187 @@ mod tests {
         assert_unordered_cross_arg_recursive_cases(&fns);
         assert_unordered_cross_arg_negative_controls(&fns);
         assert_unordered_cross_arg_edge_cases(&fns);
+    }
+
+    fn assert_unordered_self_output_precision_cases(fns: &[Box<dyn crate::compiler::Function>]) {
+        // Exact Datadog #4939386926 reproducer: arg 2 reads `x` via `to_int!(x)` before
+        // overwriting `x = "s"`, so it must not replay against its own output state.
+        assert_compiles_to(
+            "dd #4939386926 single mutating arg does not self-replay",
+            r#"
+                x = 1
+                {
+                    for _ in [1] {
+                        replace("a", "a", { to_int!(x); x = "s"; "b" })
+                        x = 1
+                    }
+                    1 / 0
+                } ?? null
+                .out = x + 1
+            "#,
+            fns,
+            Value::from(2),
+        );
+
+        // Same self-reading/mutating arg in first position.
+        assert_compiles_to(
+            "dd #4939386926 first mutating arg does not self-replay",
+            r#"
+                x = 1
+                {
+                    for _ in [1] {
+                        replace(with: { to_int!(x); x = "s"; "b" }, value: "a", pattern: "a")
+                        x = 1
+                    }
+                    1 / 0
+                } ?? null
+                .out = x + 1
+            "#,
+            fns,
+            Value::from(2),
+        );
+
+        // Pure-function sibling (`to_string(x)`) must not transitively relay arg 2's write back.
+        assert_compiles_to(
+            "dd #4939386926 sibling function call does not relay self-output",
+            r#"
+                x = 1
+                {
+                    for _ in [1] {
+                        replace("a", to_string(x), { to_int!(x); x = "s"; "b" })
+                        x = 1
+                    }
+                    1 / 0
+                } ?? null
+                .out = x + 1
+            "#,
+            fns,
+            Value::from(2),
+        );
+
+        // Self-output must not cause a spurious parameter type constraint failure either.
+        assert_compiles_to(
+            "dd #4939386926 arg return type does not self-replay into parameter check",
+            r#"
+                x = "a"
+                {
+                    for _ in [1] {
+                        replace("a", "a", { s = x; x = 1; s })
+                        x = "a"
+                    }
+                    1 / 0
+                } ?? null
+                snakecase(x)
+            "#,
+            fns,
+            Value::from("a"),
+        );
+
+        // Mutating sibling writes an unrelated variable `y`, so arg 2 still sees integer `x`.
+        assert_compiles_to(
+            "dd #4939386926 mutating unrelated sibling does not relay self-output",
+            r#"
+                x = 1
+                y = 1
+                {
+                    for _ in [1] {
+                        replace({ y = "s"; "a" }, "a", { to_int!(x); x = "s"; "b" })
+                        x = 1
+                        y = 1
+                    }
+                    1 / 0
+                } ?? null
+                .out = x + 1
+            "#,
+            fns,
+            Value::from(2),
+        );
+
+        // Sibling writes integer to `x` while arg 2 reads `to_int!(x)` before setting `x = "s"`.
+        assert_compiles_to(
+            "dd #4939386926 sibling integer write keeps to_int!(x) infallible",
+            r#"
+                x = 1
+                {
+                    for _ in [1] {
+                        replace({ x = 2; "a" }, "a", { to_int!(x); x = "s"; "b" })
+                        x = 1
+                    }
+                    1 / 0
+                } ?? null
+                .out = x + 1
+            "#,
+            fns,
+            Value::from(2),
+        );
+    }
+
+    fn assert_unordered_self_output_soundness_cases(fns: &[Box<dyn crate::compiler::Function>]) {
+        // Positive soundness controls: sibling writes must still reach other arguments and fail with E103.
+        assert_compile_primary_diag(
+            "sibling string mutation still makes other arg to_int!(x) fallible",
+            r#"
+                x = 1
+                {
+                    for _ in [1] {
+                        replace({ x = "s"; "a" }, "a", { to_int!(x); "b" })
+                        x = 1
+                    }
+                    1 / 0
+                } ?? null
+                .out = x + 1
+            "#,
+            fns,
+            codes::ExprCode::FallibleAssignment as usize,
+            "x + 1",
+            0,
+        );
+
+        assert_compile_primary_diag(
+            "later sibling string mutation still makes earlier arg to_int!(x) fallible",
+            r#"
+                x = 1
+                {
+                    for _ in [1] {
+                        replace({ to_int!(x); "b" }, "a", { x = "s"; "a" })
+                        x = 1
+                    }
+                    1 / 0
+                } ?? null
+                .out = x + 1
+            "#,
+            fns,
+            codes::ExprCode::FallibleAssignment as usize,
+            "x + 1",
+            0,
+        );
+
+        assert_compile_primary_diag(
+            "mutual recursive collection growth across 2 mutating args terminates and fails E103",
+            r#"
+                x = 1
+                {
+                    for _ in [1] {
+                        replace(with: { x = [x]; "b" }, value: { x = [x]; "a" }, pattern: { to_int!("bad"); "a" })
+                        x = 1
+                    }
+                    1 / 0
+                } ?? null
+                .out = x + 1
+            "#,
+            fns,
+            codes::ExprCode::FallibleAssignment as usize,
+            "x + 1",
+            0,
+        );
+    }
+
+    #[test]
+    fn test_for_unordered_arguments_exclude_self_output_feedback() {
+        let fns = crate::stdlib::all();
+
+        assert_unordered_self_output_precision_cases(&fns);
+        assert_unordered_self_output_soundness_cases(&fns);
     }
 
     #[test]
