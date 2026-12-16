@@ -569,13 +569,18 @@ fn expr_matches_control_flow(expr: &Expr, include_nested_for: bool, include_exit
     use crate::compiler::expression::{FunctionCall, container::Variant, query::Target, unary};
 
     let call_matches_control_flow = |call: &FunctionCall| {
-        (include_exits
-            && call
-                .closure()
-                .is_some_and(|closure| LoopFootprint::for_closure(closure).may_abort))
+        (include_exits && call.closure().is_some_and(closure_may_exit_with_error))
             || call.arguments().iter().any(|arg| {
                 expr_matches_control_flow(arg.inner().expr(), include_nested_for, include_exits)
             })
+            || (include_nested_for
+                && call.closure().is_some_and(|closure| {
+                    closure
+                        .block
+                        .exprs()
+                        .iter()
+                        .any(|e| expr_matches_control_flow(e, true, false))
+                }))
     };
 
     match expr {
@@ -884,25 +889,30 @@ fn eval_function_call_with_ctx(
         info.state = info.state.merge(ret_state);
     }
     // An enclosing handler can recover from a call failure even when `!`
-    // suppresses static fallibility. A callback may also abort after writing
-    // to variables or the target, without reporting a fallible return type.
+    // suppresses static fallibility. A callback may also exit with a catchable
+    // error (abort, return, nested bang call, or unhandled fallible expression)
+    // after writing to variables or the target, without reporting a fallible
+    // return type.
     // For unordered functions, any failing or returning argument can execute
     // after a sibling argument's mutation, even if a later argument overwrites
     // `*st` or the callee itself is infallible.
-    let aborting_closure = (track_errors && reaches_call)
+    let failing_closure = (track_errors && reaches_call)
         .then(|| call.closure())
         .flatten()
-        .map(LoopFootprint::for_closure)
-        .filter(|footprint| footprint.may_abort);
+        .and_then(|closure| {
+            let footprint = LoopFootprint::for_closure(closure);
+            (closure.block_type_def.is_fallible() || footprint.may_exit_with_error)
+                .then_some(footprint)
+        });
     if (reaches_call && may_fail)
-        || aborting_closure.is_some()
+        || failing_closure.is_some()
         || (!ordered_arguments && error_state.is_some())
     {
         let mut recovery_state = match arg_states {
             Some(acc) => acc.merge(info.state.clone()),
             None => state.clone().merge(info.state.clone()),
         };
-        if let Some(footprint) = aborting_closure {
+        if let Some(footprint) = failing_closure {
             footprint.widen_written_state(&mut recovery_state);
         }
         error_state = merge_opt_state(error_state, Some(recovery_state));
@@ -1406,6 +1416,10 @@ impl ExternalAccess {
     }
 }
 
+pub(crate) fn closure_may_exit_with_error(closure: &crate::compiler::function::Closure) -> bool {
+    closure.block_type_def.is_fallible() || LoopFootprint::for_closure(closure).may_exit_with_error
+}
+
 #[derive(Default)]
 pub(crate) struct LoopFootprint {
     read_locals: BTreeSet<Ident>,
@@ -1413,7 +1427,7 @@ pub(crate) struct LoopFootprint {
     event: ExternalAccess,
     metadata: ExternalAccess,
     pub(crate) opaque: bool,
-    may_abort: bool,
+    may_exit_with_error: bool,
 }
 
 impl LoopFootprint {
@@ -1624,7 +1638,11 @@ impl LoopFootprint {
         self.metadata.mark_read_write();
         if call.is_speculative_placeholder() {
             self.opaque = true;
+            self.may_exit_with_error = true;
             return;
+        }
+        if call.may_fail_on_compile() {
+            self.may_exit_with_error = true;
         }
         for arg in call.arguments() {
             self.visit_expr(arg.inner().expr(), shadowed);
@@ -1695,10 +1713,10 @@ impl LoopFootprint {
                 }
             }
             Expr::Op(op) => {
-                let may_abort = self.may_abort;
+                let may_exit_with_error = self.may_exit_with_error;
                 self.visit_expr(&op.lhs, shadowed);
                 if op.opcode == ast::Opcode::Err {
-                    self.may_abort = may_abort;
+                    self.may_exit_with_error = may_exit_with_error;
                 }
                 self.visit_expr(&op.rhs, shadowed);
             }
@@ -1708,9 +1726,9 @@ impl LoopFootprint {
                     self.visit_expr_target(target, shadowed);
                 }
                 assignment::Variant::Infallible { ok, err, expr, .. } => {
-                    let may_abort = self.may_abort;
+                    let may_exit_with_error = self.may_exit_with_error;
                     self.visit_expr(expr, shadowed);
-                    self.may_abort = may_abort;
+                    self.may_exit_with_error = may_exit_with_error;
                     self.visit_expr_target(ok, shadowed);
                     self.visit_expr_target(err, shadowed);
                 }
@@ -1729,12 +1747,15 @@ impl LoopFootprint {
                 unary::Variant::Not(not) => self.visit_expr(not.inner_expr(), shadowed),
             },
             Expr::Abort(abort) => {
-                self.may_abort = true;
+                self.may_exit_with_error = true;
                 if let Some(msg) = abort.message() {
                     self.visit_expr(msg, shadowed);
                 }
             }
-            Expr::Return(ret) => self.visit_expr(ret.expr(), shadowed),
+            Expr::Return(ret) => {
+                self.may_exit_with_error = true;
+                self.visit_expr(ret.expr(), shadowed);
+            }
         }
     }
 
@@ -5772,6 +5793,457 @@ mod tests {
                 .type_def
                 .kind(),
             &Kind::any()
+        );
+    }
+
+    fn assert_callback_failure_cases(fns: &[Box<dyn crate::compiler::Function>]) {
+        for (label, source) in [
+            (
+                "codex #4938193868 direct bang call inside callback",
+                r#"
+                    x = 1
+                    {
+                        for _ in [1] {
+                            x = "s"
+                            for_each([1]) -> |_, _| { to_int!("bad") }
+                            x = 1
+                        }
+                        1 / 0
+                    } ?? null
+                    .y = x + 1
+                "#,
+            ),
+            (
+                "nested closure bang call inside callback",
+                r#"
+                    x = 1
+                    {
+                        for _ in [1] {
+                            x = "s"
+                            for_each([1]) -> |_, _| {
+                                for_each([1]) -> |_, _| { to_int!("bad") }
+                            }
+                            x = 1
+                        }
+                        1 / 0
+                    } ?? null
+                    .y = x + 1
+                "#,
+            ),
+            (
+                "non-bang for_each with return inside callback",
+                r#"
+                    x = 1
+                    {
+                        for _ in [1] {
+                            x = "s"
+                            for_each([1]) -> |_, _| { return 1 }
+                            x = 1
+                        }
+                        1 / 0
+                    } ?? null
+                    .y = x + 1
+                "#,
+            ),
+            (
+                "callback bang call failing due to mixed element kind",
+                r#"
+                    x = 1
+                    {
+                        for _ in [1] {
+                            x = "s"
+                            for_each([1, "a"]) -> |_, v| { upcase!(v) }
+                            x = 1
+                        }
+                        1 / 0
+                    } ?? null
+                    .y = x + 1
+                "#,
+            ),
+            (
+                "callback bang call failing after loop widens outer variable",
+                r#"
+                    v = "a"
+                    x = 1
+                    {
+                        for _ in [1, 2] {
+                            x = "s"
+                            for_each([1]) -> |_, _| { upcase!(v) }
+                            x = 1
+                            v = 1
+                        }
+                        1 / 0
+                    } ?? null
+                    .y = x + 1
+                "#,
+            ),
+        ] {
+            assert_compile_primary_diag(
+                label,
+                source,
+                fns,
+                codes::ExprCode::FallibleAssignment as usize,
+                "x + 1",
+                0,
+            );
+        }
+    }
+
+    fn assert_callback_nested_loop_and_variant_failures(
+        fns: &[Box<dyn crate::compiler::Function>],
+    ) {
+        for (label, source) in [
+            (
+                "bang call inside for loop inside callback",
+                r#"
+                    x = 1
+                    {
+                        for_each([1]) -> |_, _| {
+                            for _ in [1] {
+                                x = "s"
+                                to_int!("bad")
+                                x = 1
+                            }
+                        }
+                        1 / 0
+                    } ?? null
+                    .y = x + 1
+                "#,
+            ),
+            (
+                "filter callback with failing bang call",
+                r#"
+                    x = 1
+                    {
+                        for _ in [1] {
+                            x = "s"
+                            filter([1]) -> |_, _| { to_int!("bad") == 1 }
+                            x = 1
+                        }
+                        1 / 0
+                    } ?? null
+                    .y = x + 1
+                "#,
+            ),
+            (
+                "non-bang map_values callback with return",
+                r#"
+                    x = 1
+                    {
+                        for _ in [1] {
+                            x = "s"
+                            map_values([1]) -> |_v| { return 1 }
+                            x = 1
+                        }
+                        1 / 0
+                    } ?? null
+                    .y = x + 1
+                "#,
+            ),
+        ] {
+            assert_compile_primary_diag(
+                label,
+                source,
+                fns,
+                codes::ExprCode::FallibleAssignment as usize,
+                "x + 1",
+                0,
+            );
+        }
+    }
+
+    fn assert_callback_infallible_controls(fns: &[Box<dyn crate::compiler::Function>]) {
+        for (label, source) in [
+            (
+                "statically infallible bang call in callback",
+                r#"
+                    x = 1
+                    {
+                        for _ in [1] {
+                            x = "s"
+                            for_each([1]) -> |_, _| { upcase!("a") }
+                            x = 1
+                        }
+                        1 / 0
+                    } ?? null
+                    .y = x + 1
+                "#,
+            ),
+            (
+                "nested statically infallible bang call in callback",
+                r#"
+                    x = 1
+                    {
+                        for _ in [1] {
+                            x = "s"
+                            for_each([1]) -> |_, _| {
+                                for_each([1]) -> |_, _| { upcase!("a") }
+                            }
+                            x = 1
+                        }
+                        1 / 0
+                    } ?? null
+                    .y = x + 1
+                "#,
+            ),
+        ] {
+            assert_compiles_to(label, source, fns, Value::from(2));
+        }
+    }
+
+    fn assert_callback_caught_controls(fns: &[Box<dyn crate::compiler::Function>]) {
+        for (label, source) in [
+            (
+                "coalesced fallible call in callback",
+                r#"
+                    x = 1
+                    {
+                        for _ in [1] {
+                            x = "s"
+                            for_each([1]) -> |_, _| { to_int("bad") ?? 0 }
+                            x = 1
+                        }
+                        1 / 0
+                    } ?? null
+                    .y = x + 1
+                "#,
+            ),
+            (
+                "infallible-assigned fallible call in callback",
+                r#"
+                    x = 1
+                    {
+                        for _ in [1] {
+                            x = "s"
+                            for_each([1]) -> |_, _| { _, _err = to_int("bad") }
+                            x = 1
+                        }
+                        1 / 0
+                    } ?? null
+                    .y = x + 1
+                "#,
+            ),
+            (
+                "coalesced bang call in callback",
+                r#"
+                    x = 1
+                    {
+                        for _ in [1] {
+                            x = "s"
+                            for_each([1]) -> |_, _| { { if is_null(.flag) { to_int!("bad") } else { 1 / 0 } } ?? 0 }
+                            x = 1
+                        }
+                        1 / 0
+                    } ?? null
+                    .y = x + 1
+                "#,
+            ),
+            (
+                "infallible-assigned bang call in callback",
+                r#"
+                    x = 1
+                    {
+                        for _ in [1] {
+                            x = "s"
+                            for_each([1]) -> |_, _| { _, _err = { if is_null(.flag) { to_int!("bad") } else { 1 / 0 } } }
+                            x = 1
+                        }
+                        1 / 0
+                    } ?? null
+                    .y = x + 1
+                "#,
+            ),
+            (
+                "coalesced return in callback",
+                r#"
+                    x = 1
+                    {
+                        for _ in [1] {
+                            x = "s"
+                            for_each([1]) -> |_, _| { { if is_null(.flag) { return 1 } else { 1 / 0 } } ?? 0 }
+                            x = 1
+                        }
+                        1 / 0
+                    } ?? null
+                    .y = x + 1
+                "#,
+            ),
+            (
+                "infallible-assigned return in callback",
+                r#"
+                    x = 1
+                    {
+                        for _ in [1] {
+                            x = "s"
+                            for_each([1]) -> |_, _| { _, _err = { if is_null(.flag) { return 1 } else { 1 / 0 } } }
+                            x = 1
+                        }
+                        1 / 0
+                    } ?? null
+                    .y = x + 1
+                "#,
+            ),
+        ] {
+            assert_compiles_to(label, source, fns, Value::from(2));
+        }
+    }
+
+    #[test]
+    fn test_for_callback_nested_failures_and_returns_error_recovery() {
+        let fns = crate::stdlib::all();
+
+        assert_callback_failure_cases(&fns);
+        assert_callback_nested_loop_and_variant_failures(&fns);
+        assert_callback_infallible_controls(&fns);
+        assert_callback_caught_controls(&fns);
+    }
+
+    fn assert_callback_written_state_final_type_info(fns: &[Box<dyn crate::compiler::Function>]) {
+        use crate::compiler::{CompileConfig, compile, compile_with_state};
+        use crate::owned_value_path;
+
+        for (label, source) in [
+            (
+                "callback mutates .foo before nested bang call inside for",
+                r#".foo = "a"; for _ in [1] { for_each([1]) -> |_, _| { .foo = 2; to_int!("bad"); .foo = "a" } }"#,
+            ),
+            (
+                "callback mutates .foo before non-bang closure return inside for",
+                r#".foo = "a"; for _ in [1] { for_each([1]) -> |_, _| { .foo = 2; return 1; .foo = "a" } }"#,
+            ),
+            (
+                "bang callback mutates .foo before unhandled fallible call inside coalesce",
+                r#".foo = "a"; { for _ in [1] { for_each!([1]) -> |_, _| { .foo = 2; to_int("bad"); .foo = "a" } }; 1 / 0 } ?? null"#,
+            ),
+            (
+                "bang callback mutates .foo before unhandled division inside coalesce",
+                r#".foo = "a"; { for _ in [1] { for_each!([1]) -> |_, _| { .foo = 2; 1 / 0; .foo = "a" } }; 1 / 0 } ?? null"#,
+            ),
+            (
+                "nested callback mutates .foo before nested bang call inside for",
+                r#".foo = "a"; for _ in [1] { for_each([1]) -> |_, _| { for_each([1]) -> |_, _| { .foo = 2; to_int!("bad"); .foo = "a" } } }"#,
+            ),
+            (
+                "callback mutates .foo before failing element-type bang call inside for",
+                r#".foo = "a"; for _ in [1] { for_each([1, "a"]) -> |_, v| { .foo = 2; upcase!(v); .foo = "a" } }"#,
+            ),
+        ] {
+            let compiled = compile(source, fns)
+                .unwrap_or_else(|err| panic!("{label}: expected compile success, got: {err:?}"));
+            let final_info = compiled.program.final_type_info();
+            let Err(errs) = compile_with_state(
+                "snakecase(.foo)",
+                fns,
+                &final_info.state,
+                CompileConfig::default(),
+            ) else {
+                panic!("{label}: expected subsequent snakecase(.foo) to fail compilation");
+            };
+            assert_eq!(
+                errs[0].code,
+                codes::ExprCode::InvalidArgumentKind as usize,
+                "{label}: expected E110, got: {errs:?}"
+            );
+        }
+
+        for (label, source) in [
+            (
+                "statically infallible bang call in callback",
+                r#".foo = "a"; for _ in [1] { for_each([1]) -> |_, _| { .foo = 2; upcase!("a"); .foo = "a" } }"#,
+            ),
+            (
+                "caught fallible call in callback",
+                r#".foo = "a"; for _ in [1] { for_each([1]) -> |_, _| { { .foo = 2; to_int("bad") } ?? 0; .foo = "a" } }"#,
+            ),
+        ] {
+            let compiled = compile(source, fns)
+                .unwrap_or_else(|err| panic!("{label}: expected compile success, got: {err:?}"));
+            let foo_kind = compiled
+                .program
+                .final_type_info()
+                .state
+                .external
+                .target_kind()
+                .at_path(&owned_value_path!("foo"));
+            assert_eq!(foo_kind, Kind::bytes(), "{label}");
+        }
+    }
+
+    #[test]
+    fn test_for_callback_written_state_widened_on_nested_failure_or_return() {
+        let fns = crate::stdlib::all();
+
+        assert_callback_written_state_final_type_info(&fns);
+
+        // Enclosing `??` and `ok, err =` also observe widened `.foo` and outer locals from callback failure.
+        for (label, source) in [
+            (
+                "enclosing coalesce sees widened .foo from nested bang call",
+                r#"
+                    .foo = "a"
+                    {
+                        for _ in [1] {
+                            for_each([1]) -> |_, _| { .foo = 2; to_int!("bad"); .foo = "a" }
+                        }
+                        1 / 0
+                    } ?? null
+                    snakecase(.foo)
+                "#,
+            ),
+            (
+                "enclosing coalesce sees widened .foo from bang callback fallible expr",
+                r#"
+                    .foo = "a"
+                    {
+                        for _ in [1] {
+                            for_each!([1]) -> |_, _| { .foo = 2; to_int("bad"); .foo = "a" }
+                        }
+                        1 / 0
+                    } ?? null
+                    snakecase(.foo)
+                "#,
+            ),
+            (
+                "enclosing infallible assignment sees widened .foo from callback return",
+                r#"
+                    .foo = "a"
+                    ok, err = {
+                        for _ in [1] {
+                            for_each([1]) -> |_, _| { .foo = 2; return 1; .foo = "a" }
+                        }
+                        1 / 0
+                    }
+                    .z = [ok, err]
+                    snakecase(.foo)
+                "#,
+            ),
+        ] {
+            assert_compile_primary_diag(
+                label,
+                source,
+                &fns,
+                codes::ExprCode::InvalidArgumentKind as usize,
+                "snakecase(.foo)",
+                "snakecase(".len(),
+            );
+        }
+
+        assert_compile_primary_diag(
+            "enclosing coalesce sees widened local variable from nested bang call",
+            r#"
+                v = "a"
+                {
+                    for _ in [1] {
+                        for_each([1]) -> |_, _| { v = 2; to_int!("bad"); v = "a" }
+                    }
+                    1 / 0
+                } ?? null
+                snakecase(v)
+            "#,
+            &fns,
+            codes::ExprCode::InvalidArgumentKind as usize,
+            "snakecase(v)",
+            "snakecase(".len(),
         );
     }
 }

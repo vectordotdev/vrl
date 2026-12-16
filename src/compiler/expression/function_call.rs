@@ -498,12 +498,12 @@ impl<'a> Builder<'a> {
             false,
             crate::compiler::Expression::apply_type_info,
         );
+        let expr_may_fail = expr.type_info(&state_after_arguments).result.is_fallible();
+        let may_fail_on_compile =
+            arguments_may_fail_type_check || expr_may_fail || closure_fallible;
 
         let mut warnings = Vec::new();
-        if self.abort_on_error
-            && !arguments_may_fail_type_check
-            && !expr.type_info(&state_after_arguments).result.is_fallible()
-        {
+        if self.abort_on_error && !arguments_may_fail_type_check && !expr_may_fail {
             warnings.push(AbortInfallible {
                 ident_span,
                 abort_span: Span::new(ident_span.end(), ident_span.end() + 1),
@@ -547,13 +547,15 @@ impl<'a> Builder<'a> {
                 } else {
                     ArgumentEvaluationOrder::Unspecified
                 },
-                closure_fallible,
+                validation: CallValidation::Validated {
+                    closure_fallible,
+                    may_fail_on_compile,
+                },
                 closure,
                 span: call_span,
                 ident: self.function.identifier(),
                 function_id: self.function_id,
                 arguments: self.arguments.clone(),
-                speculative_placeholder: false,
                 warnings,
             },
             error: invalid_argument_error,
@@ -703,13 +705,22 @@ enum ArgumentEvaluationOrder {
     ParameterOrder,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CallValidation {
+    Validated {
+        closure_fallible: bool,
+        may_fail_on_compile: bool,
+    },
+    SpeculativePlaceholder,
+}
+
 #[derive(Clone)]
 pub struct FunctionCall {
     abort_on_error: bool,
     expr: Box<dyn Expression>,
     argument_parameters: Vec<ArgumentParameter>,
     argument_evaluation_order: ArgumentEvaluationOrder,
-    closure_fallible: bool,
+    validation: CallValidation,
     // will be used with: https://github.com/vectordotdev/vector/issues/13782
     #[allow(dead_code)]
     closure: Option<Closure>,
@@ -726,7 +737,6 @@ pub struct FunctionCall {
     #[allow(dead_code)]
     function_id: usize,
     arguments: Arc<Vec<Node<FunctionArgument>>>,
-    speculative_placeholder: bool,
 
     pub(crate) warnings: Vec<Warning>,
 }
@@ -746,13 +756,12 @@ impl FunctionCall {
             expr: Box::new(SpeculativePlaceholder { result }),
             argument_parameters: Vec::new(),
             argument_evaluation_order: ArgumentEvaluationOrder::Unspecified,
-            closure_fallible: false,
+            validation: CallValidation::SpeculativePlaceholder,
             closure: None,
             span,
             ident,
             function_id: 0,
             arguments: Arc::new(arguments),
-            speculative_placeholder: true,
             warnings: Vec::new(),
         }
     }
@@ -769,7 +778,18 @@ impl FunctionCall {
 
     #[must_use]
     pub(crate) const fn is_speculative_placeholder(&self) -> bool {
-        self.speculative_placeholder
+        matches!(self.validation, CallValidation::SpeculativePlaceholder)
+    }
+
+    #[must_use]
+    pub(crate) const fn may_fail_on_compile(&self) -> bool {
+        match self.validation {
+            CallValidation::SpeculativePlaceholder => true,
+            CallValidation::Validated {
+                may_fail_on_compile,
+                ..
+            } => may_fail_on_compile,
+        }
     }
 
     /// Takes the arguments passed and resolves them into the order they are defined
@@ -841,14 +861,17 @@ impl FunctionCall {
     ) -> (TypeInfo, bool) {
         let mut state = state.clone();
 
-        if self.speculative_placeholder {
+        let CallValidation::Validated {
+            closure_fallible, ..
+        } = self.validation
+        else {
             for arg in self.arguments.iter() {
                 eval_arg(arg.inner().expr(), &mut state);
             }
             let expr_result = self.expr.apply_type_info(&mut state);
             // A speculative placeholder represents an unvalidated call.
             return (TypeInfo::new(state, expr_result), true);
-        }
+        };
 
         // TODO: functions with a closure do not correctly calculate type definitions
         // see: https://github.com/vectordotdev/vector/issues/13782
@@ -867,18 +890,17 @@ impl FunctionCall {
 
         let mut expr_result = self.expr.apply_type_info(&mut state);
 
-        if arguments_may_fail_type_check || self.closure_fallible {
+        if arguments_may_fail_type_check || closure_fallible {
             expr_result = expr_result.fallible();
         }
 
-        // Some closure runners propagate explicit returns as catchable call errors.
-        // Retain that possibility for bang calls even when the closure type is infallible.
+        // A closure can abort, return, or call a failing function at runtime
+        // regardless of whether the outer call uses `!`.
         let may_fail = expr_result.is_fallible()
-            || (self.abort_on_error
-                && self
-                    .closure
-                    .as_ref()
-                    .is_some_and(|closure| !closure.block_type_def.returns().is_never()));
+            || self
+                .closure
+                .as_ref()
+                .is_some_and(super::for_loop::closure_may_exit_with_error);
         if self.abort_on_error {
             expr_result = expr_result.infallible();
         }
