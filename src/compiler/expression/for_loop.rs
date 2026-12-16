@@ -742,6 +742,85 @@ fn eval_loop_block_with_ctx(
     flow
 }
 
+fn record_arg_exit_states(
+    arg_error: Option<TypeState>,
+    arg_return: Option<TypeState>,
+    error_state: &mut Option<TypeState>,
+    caught_return_state: &mut Option<TypeState>,
+) {
+    *error_state = merge_opt_state(error_state.take(), arg_error);
+    if let Some(ret_state) = arg_return {
+        *caught_return_state = merge_opt_state(caught_return_state.take(), Some(ret_state.clone()));
+        *error_state = merge_opt_state(error_state.take(), Some(ret_state));
+    }
+}
+
+/// Re-evaluates unordered call arguments to a bounded fixed point so cross-argument
+/// dependencies in any runtime order converge for error recovery and call fallibility.
+fn iterate_unordered_call_arguments(
+    call: &crate::compiler::expression::FunctionCall,
+    initial_acc: &TypeState,
+    ctx: &mut LoopEvalContext,
+    track_errors: bool,
+    error_state: &mut Option<TypeState>,
+    caught_return_state: &mut Option<TypeState>,
+) -> (TypeState, TypeDef, bool) {
+    let mut acc = initial_acc.clone();
+    canonicalize_type_state(&mut acc);
+    let footprint = LoopFootprint::for_call_arguments(call);
+    let mut budget_widened = ctx.is_exhausted();
+    if budget_widened {
+        footprint.widen_written_state(&mut acc);
+    }
+    let mut iterations = 0;
+
+    loop {
+        let mut next_acc = acc.clone();
+        for arg in call.arguments() {
+            let flow = eval_loop_expr_inner(arg.inner().expr(), &acc, ctx, track_errors);
+            record_arg_exit_states(
+                flow.error_state,
+                flow.return_state,
+                error_state,
+                caught_return_state,
+            );
+            if let Some(next_state) = flow.normal {
+                next_acc = next_acc.merge(next_state);
+            }
+        }
+        canonicalize_type_state(&mut next_acc);
+
+        if next_acc == acc || budget_widened {
+            acc = next_acc;
+            break;
+        }
+
+        if !ctx.consume_repass() {
+            footprint.widen_written_state(&mut next_acc);
+            acc = next_acc;
+            budget_widened = true;
+            continue;
+        }
+
+        iterations += 1;
+        if iterations >= WIDEN_AFTER_ITERATIONS {
+            widen_differing_states(&acc, &mut next_acc, iterations >= FALLBACK_WIDEN_ITERATIONS);
+        }
+        acc = next_acc;
+    }
+
+    // Re-check argument type constraints and callee `type_def` under the converged state.
+    let (converged_info, converged_may_fail) = call.eval_with_arg_mapper(&acc, false, |arg, st| {
+        let flow = eval_loop_expr_inner(arg, st, ctx, track_errors);
+        if let Some(next_state) = flow.normal {
+            *st = st.clone().merge(next_state);
+        }
+        flow.result
+    });
+
+    (acc, converged_info.result, converged_may_fail)
+}
+
 fn eval_function_call_with_ctx(
     call: &crate::compiler::expression::FunctionCall,
     state: &TypeState,
@@ -752,32 +831,55 @@ fn eval_function_call_with_ctx(
     let mut caught_return_state = None;
     let ordered_arguments = call.evaluates_arguments_in_order();
     let mut reaches_call = true;
+    let mut any_arg_mutated = false;
     // Functions without a declared evaluation order may evaluate arguments lazily
     // or out of source order (e.g. `decode_punycode`, `replace`), so accumulate
     // every normal-returning argument state and keep `normal` active.
     let mut arg_states = (!ordered_arguments).then(|| state.clone());
-    let (mut info, may_fail) = call.eval_with_arg_mapper(state, ordered_arguments, |arg, st| {
-        if !reaches_call {
-            return TypeDef::never();
-        }
-
-        let flow = eval_loop_expr_inner(arg, st, ctx, track_errors);
-        error_state = merge_opt_state(error_state.take(), flow.error_state);
-        if let Some(ret_state) = flow.return_state {
-            caught_return_state =
-                merge_opt_state(caught_return_state.take(), Some(ret_state.clone()));
-            error_state = merge_opt_state(error_state.take(), Some(ret_state));
-        }
-        if let Some(next_state) = flow.normal {
-            if let Some(acc) = arg_states.take() {
-                arg_states = Some(acc.merge(next_state.clone()));
+    let (mut info, mut may_fail) =
+        call.eval_with_arg_mapper(state, ordered_arguments, |arg, st| {
+            if !reaches_call {
+                return TypeDef::never();
             }
-            *st = next_state;
-        } else if ordered_arguments {
-            reaches_call = false;
-        }
-        flow.result
-    });
+
+            let flow = eval_loop_expr_inner(arg, st, ctx, track_errors);
+            record_arg_exit_states(
+                flow.error_state,
+                flow.return_state,
+                &mut error_state,
+                &mut caught_return_state,
+            );
+            if let Some(next_state) = flow.normal {
+                if next_state != *st {
+                    any_arg_mutated = true;
+                }
+                if let Some(acc) = arg_states.take() {
+                    arg_states = Some(acc.merge(next_state.clone()));
+                }
+                *st = next_state;
+            } else if ordered_arguments {
+                reaches_call = false;
+            }
+            flow.result
+        });
+    if !ordered_arguments
+        && call.arguments().len() > 1
+        && any_arg_mutated
+        && let Some(ref mut acc) = arg_states
+    {
+        let (converged_acc, converged_result, converged_may_fail) =
+            iterate_unordered_call_arguments(
+                call,
+                acc,
+                ctx,
+                track_errors,
+                &mut error_state,
+                &mut caught_return_state,
+            );
+        *acc = converged_acc;
+        may_fail |= converged_may_fail;
+        info.result = info.result.union(converged_result);
+    }
     if !ordered_arguments && let Some(ret_state) = caught_return_state {
         info.state = info.state.merge(ret_state);
     }
@@ -1318,6 +1420,19 @@ impl LoopFootprint {
     fn for_closure(closure: &crate::compiler::function::Closure) -> Self {
         let mut footprint = Self::default();
         footprint.visit_closure(closure, &mut Vec::new());
+        footprint
+    }
+
+    fn for_call_arguments(call: &crate::compiler::expression::FunctionCall) -> Self {
+        let mut footprint = Self::default();
+        let mut shadowed = Vec::new();
+        if call.is_speculative_placeholder() {
+            footprint.opaque = true;
+            return footprint;
+        }
+        for arg in call.arguments() {
+            footprint.visit_expr(arg.inner().expr(), &mut shadowed);
+        }
         footprint
     }
 
@@ -5344,5 +5459,319 @@ mod tests {
             compiled_ret.program.resolve(&mut ctx),
             Err(ExpressionError::Return { value, .. }) if value == Value::from(2)
         ));
+    }
+
+    fn assert_unordered_cross_arg_widening_cases(fns: &[Box<dyn crate::compiler::Function>]) {
+        // 1. Exact Codex #4938193855 reproducer: `replace` evaluates `value` (`y = "s"`)
+        // before `with` (`x = y`), then `pattern` fails `to_int!("bad")` before the resets.
+        assert_compile_primary_diag(
+            "codex #4938193855 cross-arg dependency in unordered replace",
+            r#"
+                x = 1
+                y = 1
+                {
+                    for _ in [1] {
+                        replace(with: { x = y; "b" }, value: { y = "s"; "a" }, pattern: { to_int!("bad"); "a" })
+                        x = 1
+                        y = 1
+                    }
+                    1 / 0
+                } ?? null
+                .out = x + 1
+            "#,
+            fns,
+            codes::ExprCode::FallibleAssignment as usize,
+            "x + 1",
+            0,
+        );
+
+        // 2. Multi-hop cross-argument dependency (3-hop chain across unordered args).
+        assert_compile_primary_diag(
+            "3-hop cross-arg chain in unordered replace",
+            r#"
+                a = 1
+                b = 1
+                c = 1
+                {
+                    for _ in [1] {
+                        replace(
+                            count: { a = b; 1 },
+                            with: { b = c; "x" },
+                            value: { c = "s"; "hello" },
+                            pattern: { to_int!("bad"); "a" }
+                        )
+                        a = 1
+                        b = 1
+                        c = 1
+                    }
+                    1 / 0
+                } ?? null
+                .out = a + 1
+            "#,
+            fns,
+            codes::ExprCode::FallibleAssignment as usize,
+            "a + 1",
+            0,
+        );
+
+        // 3. Sibling mutation makes an earlier argument's bang call fallible (no other failing arg).
+        assert_compile_primary_diag(
+            "sibling mutation makes earlier unordered arg bang call fallible",
+            r#"
+                x = 1
+                y = 1
+                {
+                    for _ in [1] {
+                        replace(with: { x = y; to_int!(y); "b" }, value: { y = "bad"; "a" }, pattern: "a")
+                        x = 1
+                        y = 1
+                    }
+                    1 / 0
+                } ?? null
+                .out = x + 1
+            "#,
+            fns,
+            codes::ExprCode::FallibleAssignment as usize,
+            "x + 1",
+            0,
+        );
+    }
+
+    fn assert_unordered_cross_arg_recursive_cases(fns: &[Box<dyn crate::compiler::Function>]) {
+        // Recursive collection mutations inside unordered failing call must terminate and widen.
+        assert_compile_primary_diag(
+            "recursive array growth in unordered failing call terminates and widens",
+            r#"
+                x = 1
+                {
+                    for _ in [1] {
+                        replace(with: { x = [x]; "b" }, value: { to_int!("bad"); "a" }, pattern: "a")
+                        x = 1
+                    }
+                    1 / 0
+                } ?? null
+                .out = x + 1
+            "#,
+            fns,
+            codes::ExprCode::FallibleAssignment as usize,
+            "x + 1",
+            0,
+        );
+        assert_compile_primary_diag(
+            "recursive object growth in unordered failing call terminates and widens",
+            r#"
+                x = 1
+                {
+                    for _ in [1] {
+                        replace(with: { x = { "k": x }; "b" }, value: { to_int!("bad"); "a" }, pattern: "a")
+                        x = 1
+                    }
+                    1 / 0
+                } ?? null
+                .out = x + 1
+            "#,
+            fns,
+            codes::ExprCode::FallibleAssignment as usize,
+            "x + 1",
+            0,
+        );
+    }
+
+    fn assert_unordered_cross_arg_negative_controls(fns: &[Box<dyn crate::compiler::Function>]) {
+        // (a) Non-failing unordered call does not widen past subsequent resets.
+        assert_compiles_to(
+            "non-failing unordered replace preserves post-call resets",
+            r#"
+                x = 1
+                y = 1
+                {
+                    for _ in [1] {
+                        replace(with: { x = y; "b" }, value: { y = "s"; "a" }, pattern: "a")
+                        x = 1
+                        y = 1
+                    }
+                    1 / 0
+                } ?? null
+                .out = x + 1
+            "#,
+            fns,
+            Value::from(2),
+        );
+
+        // (b) Ordered function (`contains`) preserves parameter-order precision even when
+        // a later parameter mutates `y` and a third parameter fails.
+        assert_compiles_to(
+            "ordered contains preserves parameter-order precision across args",
+            r#"
+                x = 1
+                y = 1
+                {
+                    for _ in [1] {
+                        contains(
+                            value: { x = y; "a" },
+                            substring: { y = "s"; "a" },
+                            case_sensitive: { to_int!("bad"); true }
+                        )
+                        x = 1
+                        y = 1
+                    }
+                    1 / 0
+                } ?? null
+                .out = x + 1
+            "#,
+            fns,
+            Value::from(2),
+        );
+    }
+
+    fn assert_unordered_cross_arg_edge_cases(fns: &[Box<dyn crate::compiler::Function>]) {
+        // (a) Sibling mutation breaks an earlier parameter's type constraint at runtime (`pattern` becomes int).
+        assert_compile_primary_diag(
+            "sibling mutation violates earlier arg parameter type constraint",
+            r#"
+                x = "a"
+                y = "a"
+                {
+                    for _ in [1] {
+                        replace(pattern: { x = y; y }, value: { y = 1; "a" }, with: "b")
+                        x = "a"
+                        y = "a"
+                    }
+                    1 / 0
+                } ?? null
+                snakecase(x)
+            "#,
+            fns,
+            codes::ExprCode::InvalidArgumentKind as usize,
+            "snakecase(x)",
+            "snakecase(".len(),
+        );
+
+        // (b) Diverging argument (`abort`) reading a sibling-mutated variable propagates widened state.
+        assert_compile_primary_diag(
+            "diverging unordered arg reads sibling-mutated variable",
+            r#"
+                x = 1
+                y = 1
+                {
+                    for _ in [1] {
+                        replace(with: { x = y; abort }, value: { y = "s"; "a" }, pattern: "a")
+                        x = 1
+                        y = 1
+                    }
+                    1 / 0
+                } ?? null
+                .out = x + 1
+            "#,
+            fns,
+            codes::ExprCode::FallibleAssignment as usize,
+            "x + 1",
+            0,
+        );
+
+        // (c) `ok, err =` recovery also observes cross-argument dependency widening.
+        assert_compile_primary_diag(
+            "ok, err = catches cross-arg dependency widening",
+            r#"
+                x = 1
+                y = 1
+                ok, err = {
+                    for _ in [1] {
+                        replace(with: { x = y; "b" }, value: { y = "s"; "a" }, pattern: { to_int!("bad"); "a" })
+                        x = 1
+                        y = 1
+                    }
+                    1 / 0
+                }
+                .z = [ok, err]
+                .out = x + 1
+            "#,
+            fns,
+            codes::ExprCode::FallibleAssignment as usize,
+            "x + 1",
+            0,
+        );
+
+        // (d) First argument narrows a pre-existing union before second argument reads it and third restores it.
+        assert_compile_primary_diag(
+            "pre-existing union narrowed then read then restored across unordered args",
+            r#"
+                x = if is_null(.flag) { 1 } else { "s" }
+                z = 1
+                {
+                    for _ in [1] {
+                        replace(
+                            with: { x = 1; "b" },
+                            value: { z = x; "a" },
+                            pattern: { x = "s"; to_int!("bad"); "a" }
+                        )
+                        x = if is_null(.flag) { 1 } else { "s" }
+                        z = 1
+                    }
+                    1 / 0
+                } ?? null
+                .out = z + 1
+            "#,
+            fns,
+            codes::ExprCode::FallibleAssignment as usize,
+            "z + 1",
+            0,
+        );
+    }
+
+    #[test]
+    fn test_for_unordered_cross_argument_dependency_widening() {
+        let fns = crate::stdlib::all();
+
+        assert_unordered_cross_arg_widening_cases(&fns);
+        assert_unordered_cross_arg_recursive_cases(&fns);
+        assert_unordered_cross_arg_negative_controls(&fns);
+        assert_unordered_cross_arg_edge_cases(&fns);
+    }
+
+    #[test]
+    fn test_eval_function_call_with_ctx_exhausted_budget_terminates_and_widens() {
+        let fns = crate::stdlib::all();
+        let compiled = crate::compiler::compile(
+            r#"
+                x = 1
+                y = 1
+                replace(with: { x = y; "b" }, value: { y = "s"; "a" }, pattern: { to_int!("bad"); "a" })
+            "#,
+            &fns,
+        )
+        .expect("compiles");
+        let Expr::FunctionCall(ref call) = compiled.program.expressions.exprs()[2] else {
+            panic!("expected FunctionCall");
+        };
+
+        let mut state = TypeState::default();
+        state.local.insert_variable(
+            Ident::new("x"),
+            crate::compiler::type_def::Details {
+                type_def: TypeDef::integer(),
+                value: Some(Value::from(1)),
+            },
+        );
+        state.local.insert_variable(
+            Ident::new("y"),
+            crate::compiler::type_def::Details {
+                type_def: TypeDef::integer(),
+                value: Some(Value::from(1)),
+            },
+        );
+
+        let mut ctx = LoopEvalContext::with_budget(0);
+        let flow = eval_function_call_with_ctx(call, &state, &mut ctx, true);
+        let err_state = flow.error_state.expect("expected error_state");
+        assert_eq!(
+            err_state
+                .local
+                .variable(&Ident::new("x"))
+                .expect("x in error_state")
+                .type_def
+                .kind(),
+            &Kind::any()
+        );
     }
 }
