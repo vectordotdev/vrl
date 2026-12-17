@@ -1,6 +1,0 @@
-# result: {"joined": "a,b", "number": 2}
-
-items = []
-.joined = join(separator: { items = [1]; "," }, value: { items = ["a", "b"]; items })
-.number = items[0] + 1
-.

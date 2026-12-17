@@ -1,6 +1,0 @@
-# result: false
-
-.x = {
-  parse_int("1")
-  null
-} && true

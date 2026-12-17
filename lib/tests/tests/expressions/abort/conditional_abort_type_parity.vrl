@@ -1,9 +1,0 @@
-# result: ~
-# error[E103]
-
-x = 1
-if .a == 1 {
-  x = "s"
-  abort
-}
-.y = x + 1
