@@ -226,6 +226,7 @@ pub enum Expr {
     Literal(Node<Literal>),
     Container(Node<Container>),
     IfStatement(Node<IfStatement>),
+    For(Node<ForStatement>),
     Op(Node<Op>),
     Assignment(Node<Assignment>),
     Query(Node<Query>),
@@ -235,13 +236,14 @@ pub enum Expr {
     Abort(Node<Abort>),
     Return(Node<Return>),
     Break(Node<Break>),
+    Continue(Node<Continue>),
 }
 
 impl fmt::Debug for Expr {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         use Expr::{
-            Abort, Assignment, Break, Container, FunctionCall, IfStatement, Literal, Op, Query,
-            Return, Unary, Variable,
+            Abort, Assignment, Break, Container, Continue, For, FunctionCall, IfStatement, Literal,
+            Op, Query, Return, Unary, Variable,
         };
 
         let value = match self {
@@ -249,6 +251,7 @@ impl fmt::Debug for Expr {
             Container(v) => format!("{v:?}"),
             Op(v) => format!("{v:?}"),
             IfStatement(v) => format!("{v:?}"),
+            For(v) => format!("{v:?}"),
             Assignment(v) => format!("{v:?}"),
             Query(v) => format!("{v:?}"),
             FunctionCall(v) => format!("{v:?}"),
@@ -257,6 +260,7 @@ impl fmt::Debug for Expr {
             Abort(v) => format!("{v:?}"),
             Return(v) => format!("{v:?}"),
             Break(v) => format!("{v:?}"),
+            Continue(v) => format!("{v:?}"),
         };
 
         write!(f, "Expr({value})")
@@ -266,8 +270,8 @@ impl fmt::Debug for Expr {
 impl fmt::Display for Expr {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         use Expr::{
-            Abort, Assignment, Break, Container, FunctionCall, IfStatement, Literal, Op, Query,
-            Return, Unary, Variable,
+            Abort, Assignment, Break, Container, Continue, For, FunctionCall, IfStatement, Literal,
+            Op, Query, Return, Unary, Variable,
         };
 
         match self {
@@ -275,6 +279,7 @@ impl fmt::Display for Expr {
             Container(v) => v.fmt(f),
             Op(v) => v.fmt(f),
             IfStatement(v) => v.fmt(f),
+            For(v) => v.fmt(f),
             Assignment(v) => v.fmt(f),
             Query(v) => v.fmt(f),
             FunctionCall(v) => v.fmt(f),
@@ -283,6 +288,7 @@ impl fmt::Display for Expr {
             Abort(v) => v.fmt(f),
             Return(v) => v.fmt(f),
             Break(v) => v.fmt(f),
+            Continue(v) => v.fmt(f),
         }
     }
 }
@@ -1270,5 +1276,54 @@ impl fmt::Display for Break {
 impl fmt::Debug for Break {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "Break")
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Continue;
+
+impl fmt::Display for Continue {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("continue")
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum ForPattern {
+    Single(Node<Ident>),
+    KeyValue(Node<Ident>, Node<Ident>),
+}
+
+impl fmt::Display for ForPattern {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fn name(ident: &Node<Ident>) -> &str {
+            if ident.is_empty() {
+                "_"
+            } else {
+                ident.as_deref()
+            }
+        }
+
+        match self {
+            Self::Single(value) => f.write_str(name(value)),
+            Self::KeyValue(key, value) => write!(f, "{}, {}", name(key), name(value)),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ForStatement {
+    pub pattern: ForPattern,
+    pub iterable: Box<Node<Expr>>,
+    pub block: Node<Block>,
+}
+
+impl fmt::Display for ForStatement {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "for {} in {} {}",
+            self.pattern, self.iterable, self.block
+        )
     }
 }

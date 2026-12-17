@@ -43,7 +43,9 @@ extern {
         "false" => Token::False,
         "abort" => Token::Abort,
         "return" => Token::Return,
+        "for" => Token::For,
         "break" => Token::Break,
+        "continue" => Token::Continue,
 
         ";" => Token::SemiColon,
         "\n" => Token::Newline,
@@ -137,6 +139,10 @@ RootExpr: Node<RootExpr> = {
             return Node::new(span, RootExpr::Error(error));
         }
 
+        if let Some(error) = preceding_loop_keyword(input, span, &source) {
+            return Node::new(span, RootExpr::Error(error));
+        }
+
         let source = source
             .map_token(|t| t.map(|s| s.to_owned()))
             .map_error(|e| e.to_string());
@@ -176,9 +182,11 @@ Exprs: Vec<Node<Expr>> = {
 
 Expr: Node<Expr> = {
     <if_statement:Sp<IfStatement>> => Node::new(if_statement.span(), Expr::IfStatement(if_statement)),
+    <for_statement: Sp<ForStatement>> => Node::new(for_statement.span(), Expr::For(for_statement)),
     Sp<AbortExpr>,
     Sp<ReturnExpr>,
     Sp<BreakExpr>,
+    Sp<ContinueExpr>,
     AssignmentExpr,
 };
 
@@ -211,6 +219,47 @@ BreakExpr: Expr = {
     Sp<"break"> => Expr::Break(<>.map(|_| Break)),
 };
 
+ContinueExpr: Expr = {
+    Sp<"continue"> => Expr::Continue(<>.map(|_| Continue)),
+};
+
+ForStatement: ForStatement = {
+    "for" <pattern: ForPattern> ForIn <iterable: ArithmeticExpr> NonterminalNewline* <block: Sp<ForBlock>> =>
+        ForStatement { pattern, iterable: Box::new(iterable), block },
+};
+
+ForPattern: ForPattern = {
+    <ident: ClosureVariable> => ForPattern::Single(ident),
+    <key: ClosureVariable> "," <value: ClosureVariable> => ForPattern::KeyValue(key, value),
+};
+
+// Keep `in` in the ordinary identifier namespace outside this header.
+ForIn: () = <word: Sp<"identifier">> =>? {
+    let (start, word, end) = word.into_spanned();
+    if word == "in" {
+        return Ok(());
+    }
+    Err(lalrpop_util::ParseError::User {
+        error: Error::ParseError {
+            span: span(start, end),
+            source: lalrpop_util::ParseError::UnrecognizedToken {
+                token: (start, Token::Identifier(word.to_owned()), end),
+                expected: vec!["\"in\"".to_owned()],
+            },
+            dropped_tokens: Vec::new(),
+        },
+    })
+};
+
+ForBlock: Block = {
+    Block => <>,
+    "{" NonterminalNewline* <end: @L> "}" => {
+        let body_span = span(end, end);
+        let literal = Node::new(body_span, Literal::Null);
+        Block(vec![Node::new(body_span, Expr::Literal(literal))])
+    },
+};
+
 // An identifier that is allowed to include reserved keywords.
 #[inline]
 AnyIdent: Ident = {
@@ -223,7 +272,9 @@ AnyIdent: Ident = {
     "false" => Ident("false".to_owned()),
     "abort" => Ident("abort".to_owned()),
     "return" => Ident("return".to_owned()),
+    "for" => Ident("for".to_owned()),
     "break" => Ident("break".to_owned()),
+    "continue" => Ident("continue".to_owned()),
 };
 
 // -----------------------------------------------------------------------------

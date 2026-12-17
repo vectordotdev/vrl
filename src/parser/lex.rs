@@ -100,11 +100,47 @@ impl Error {
 fn update_expected(expected: Vec<String>) -> Vec<String> {
     expected
         .into_iter()
-        .map(|expect| match expect.as_str() {
-            "LQuery" => r#""path literal""#.to_owned(),
-            _ => expect,
+        .filter_map(|expect| match expect.as_str() {
+            "LQuery" => Some(r#""path literal""#.to_owned()),
+            r#""for""# | r#""continue""# => None,
+            _ => Some(expect),
         })
         .collect()
+}
+
+pub(crate) fn preceding_loop_keyword(
+    input: &str,
+    span: Span,
+    source: &lalrpop_util::ParseError<usize, Tok<'_>, Error>,
+) -> Option<Error> {
+    let (error_start, expected) = match source {
+        lalrpop_util::ParseError::UnrecognizedToken { token, expected } => (token.0, expected),
+        lalrpop_util::ParseError::UnrecognizedEof { location, expected } => (*location, expected),
+        _ => return None,
+    };
+    // Reserved words can also be named arguments. Keep the existing
+    // diagnostic when the parser is only waiting for the argument's colon.
+    if matches!(expected.as_slice(), [token] if token == r#"":""#) {
+        return None;
+    }
+    let preceding = input.get(span.start()..error_start)?.trim_end();
+    if !preceding.ends_with("for") && !preceding.ends_with("continue") {
+        return None;
+    }
+
+    // The parser may consume a loop keyword before finding out that it
+    // started an invalid use of an identifier.
+    let (start, token, end) = Lexer::new(preceding).last()?.ok()?;
+    let keyword = match token {
+        Token::For => "for",
+        Token::Continue => "continue",
+        _ => return None,
+    };
+    Some(Error::ReservedKeyword {
+        start: span.start() + start,
+        keyword: keyword.to_owned(),
+        end: span.start() + end,
+    })
 }
 
 fn parse_error_labels(
@@ -436,7 +472,9 @@ pub enum Token<S> {
     True,
     Abort,
     Return,
+    For,
     Break,
+    Continue,
 
     // tokens
     Colon,
@@ -498,12 +536,12 @@ pub enum Token<S> {
 impl<S> Token<S> {
     pub(crate) fn map<R>(self, f: impl Fn(S) -> R) -> Token<R> {
         use self::Token::{
-            Abort, Ampersand, Arrow, Bang, Break, Colon, Comma, Dot, Else, Equals, Escape, False,
-            FloatLiteral, FunctionCall, Identifier, If, IntegerLiteral, InvalidToken, LBrace,
-            LBracket, LParen, LQuery, MergeEquals, Newline, Null, Operator, PathField, Percent,
-            Question, RBrace, RBracket, RParen, RQuery, RawStringLiteral, RegexLiteral,
-            ReservedIdentifier, Return, SemiColon, StringLiteral, TimestampLiteral, True,
-            Underscore,
+            Abort, Ampersand, Arrow, Bang, Break, Colon, Comma, Continue, Dot, Else, Equals,
+            Escape, False, FloatLiteral, For, FunctionCall, Identifier, If, IntegerLiteral,
+            InvalidToken, LBrace, LBracket, LParen, LQuery, MergeEquals, Newline, Null, Operator,
+            PathField, Percent, Question, RBrace, RBracket, RParen, RQuery, RawStringLiteral,
+            RegexLiteral, ReservedIdentifier, Return, SemiColon, StringLiteral, TimestampLiteral,
+            True, Underscore,
         };
 
         match self {
@@ -533,7 +571,9 @@ impl<S> Token<S> {
             True => True,
             Abort => Abort,
             Return => Return,
+            For => For,
             Break => Break,
+            Continue => Continue,
 
             // tokens
             Colon => Colon,
@@ -570,12 +610,12 @@ where
 {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         use self::Token::{
-            Abort, Ampersand, Arrow, Bang, Break, Colon, Comma, Dot, Else, Equals, Escape, False,
-            FloatLiteral, FunctionCall, Identifier, If, IntegerLiteral, InvalidToken, LBrace,
-            LBracket, LParen, LQuery, MergeEquals, Newline, Null, Operator, PathField, Percent,
-            Question, RBrace, RBracket, RParen, RQuery, RawStringLiteral, RegexLiteral,
-            ReservedIdentifier, Return, SemiColon, StringLiteral, TimestampLiteral, True,
-            Underscore,
+            Abort, Ampersand, Arrow, Bang, Break, Colon, Comma, Continue, Dot, Else, Equals,
+            Escape, False, FloatLiteral, For, FunctionCall, Identifier, If, IntegerLiteral,
+            InvalidToken, LBrace, LBracket, LParen, LQuery, MergeEquals, Newline, Null, Operator,
+            PathField, Percent, Question, RBrace, RBracket, RParen, RQuery, RawStringLiteral,
+            RegexLiteral, ReservedIdentifier, Return, SemiColon, StringLiteral, TimestampLiteral,
+            True, Underscore,
         };
 
         let s = match *self {
@@ -599,7 +639,9 @@ where
             True => "True",
             Abort => "Abort",
             Return => "Return",
+            For => "For",
             Break => "Break",
+            Continue => "Continue",
 
             // tokens
             Colon => "Colon",
@@ -636,8 +678,8 @@ impl<'input> Token<&'input str> {
     /// Returns either a literal, reserved, or generic identifier.
     fn ident(s: &'input str) -> Self {
         use Token::{
-            Abort, Break, Else, False, Identifier, If, Null, PathField, ReservedIdentifier, Return,
-            True,
+            Abort, Break, Continue, Else, False, For, Identifier, If, Null, PathField,
+            ReservedIdentifier, Return, True,
         };
 
         match s {
@@ -648,13 +690,15 @@ impl<'input> Token<&'input str> {
             "null" => Null,
             "abort" => Abort,
             "return" => Return,
+            "for" => For,
             "break" => Break,
+            "continue" => Continue,
 
             // reserved identifiers
-            "array" | "bool" | "boolean" | "continue" | "do" | "emit" | "float" | "for"
-            | "forall" | "foreach" | "all" | "each" | "any" | "try" | "undefined" | "int"
-            | "integer" | "iter" | "object" | "regex" | "string" | "traverse" | "timestamp"
-            | "duration" | "unless" | "walk" | "while" | "loop" => ReservedIdentifier(s),
+            "array" | "bool" | "boolean" | "do" | "emit" | "float" | "forall" | "foreach"
+            | "all" | "each" | "any" | "try" | "undefined" | "int" | "integer" | "iter"
+            | "object" | "regex" | "string" | "traverse" | "timestamp" | "duration" | "unless"
+            | "walk" | "while" | "loop" => ReservedIdentifier(s),
 
             _ if s.contains('@') => PathField(s),
 

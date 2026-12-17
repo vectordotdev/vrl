@@ -1,0 +1,7 @@
+# result: false
+
+.x = {
+  for _ in [] { null }
+  parse_int("1")
+  null
+} && true

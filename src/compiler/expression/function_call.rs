@@ -764,6 +764,7 @@ impl Expression for FunctionCall {
             ExpressionError::Interrupted
             | ExpressionError::Abort { .. }
             | ExpressionError::Break { .. }
+            | ExpressionError::Continue { .. }
             | ExpressionError::Fallible { .. }
             | ExpressionError::Missing { .. } => {
                 // propagate the error

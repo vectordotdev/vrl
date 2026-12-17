@@ -189,9 +189,11 @@ impl Runtime {
                 | ExpressionError::Fallible { .. }
                 | ExpressionError::Missing { .. }),
             ) => Err(Terminate::Abort(err)),
-            Err(err @ (ExpressionError::Error { .. } | ExpressionError::Break { .. })) => {
-                Err(Terminate::Error(err))
-            }
+            Err(
+                err @ (ExpressionError::Error { .. }
+                | ExpressionError::Break { .. }
+                | ExpressionError::Continue { .. }),
+            ) => Err(Terminate::Error(err)),
         }
     }
 }
@@ -284,6 +286,72 @@ mod execution_control_tests {
                 .resolve_with_control(&mut target, &program, &TimeZone::default(), &mut control,),
             Err(Terminate::Interrupted),
         );
+    }
+
+    #[test]
+    fn native_for_interrupts_between_iterations_and_restores_bindings() {
+        let program = compile(indoc! {r#"
+            item = "outer"
+            for _index, item in [10, 20, 30] {
+                .last = item
+            }
+        "#});
+        let mut target = target();
+        let mut runtime = Runtime::default();
+        // Seven checkpoints enter the loop and three complete each iteration.
+        let mut control = BreakAt::new(14);
+
+        assert_eq!(
+            runtime.resolve_with_control(&mut target, &program, &TimeZone::default(), &mut control),
+            Err(Terminate::Interrupted),
+        );
+        assert_eq!(target.get(crate::path!("last")), Some(&Value::from(20)));
+        assert_eq!(
+            runtime.state.variable(&Ident::new("item")),
+            Some(&Value::from("outer")),
+        );
+        assert!(runtime.state.variable(&Ident::new("_index")).is_none());
+    }
+
+    #[test]
+    fn native_for_restores_bindings_on_early_exit() {
+        let timezone = TimeZone::default();
+        for (statement, expected) in [
+            ("break", Ok(Value::Null)),
+            ("return item", Ok(Value::from(10))),
+            (r#"abort "stop""#, Err("abort")),
+            (r#"to_int!("bad")"#, Err("error")),
+        ] {
+            let program = compile(&format!(
+                r#"item = "outer"
+for key, item in {{ "a": 10, "b": 20 }} {{
+    .last = [key, item]
+    {statement}
+}}"#
+            ));
+            let mut target = target();
+            let mut runtime = Runtime::default();
+            let result = runtime
+                .resolve(&mut target, &program, &timezone)
+                .map_err(|error| match error {
+                    Terminate::Abort(_) => "abort",
+                    Terminate::Error(_) => "error",
+                    Terminate::Interrupted => "interrupted",
+                });
+
+            assert_eq!(result, expected, "{statement}");
+            assert_eq!(
+                target.get(crate::path!("last")),
+                Some(&Value::Array(vec![Value::from("a"), Value::from(10)])),
+                "{statement}",
+            );
+            assert_eq!(
+                runtime.state.variable(&Ident::new("item")),
+                Some(&Value::from("outer")),
+                "{statement}",
+            );
+            assert!(runtime.state.variable(&Ident::new("key")).is_none());
+        }
     }
 
     #[test]
