@@ -72,3 +72,63 @@ pub fn parse_literal(input: impl AsRef<str>) -> Result<Literal, Error> {
             dropped_tokens: vec![],
         })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn for_header_accepts_contextual_in_and_empty_body() {
+        let program = parse("for _, in in in\n{}").unwrap();
+        let [statement] = &program[..] else {
+            panic!("expected one statement");
+        };
+        let ast::RootExpr::Expr(expr) = statement.inner() else {
+            panic!("expected a root expression");
+        };
+        let ast::Expr::For(statement) = expr.inner() else {
+            panic!("expected a for statement");
+        };
+        assert_eq!(statement.pattern.to_string(), "_, in");
+        assert!(matches!(
+            statement.iterable.inner(),
+            ast::Expr::Variable(ident) if ident.as_deref() == "in"
+        ));
+        assert!(matches!(
+            &statement.block.0[..],
+            [expr] if matches!(expr.inner(), ast::Expr::Literal(lit) if *lit.inner() == Literal::Null)
+        ));
+    }
+
+    #[test]
+    fn for_and_continue_remain_reserved_as_identifiers() {
+        for keyword in ["for", "continue"] {
+            for operator in ["=", "+"] {
+                let program = parse(format!("{keyword} {operator} 1")).unwrap();
+                assert!(matches!(
+                    program[0].inner(),
+                    ast::RootExpr::Error(Error::ReservedKeyword { start: 0, keyword: name, end })
+                        if name == keyword && *end == keyword.len()
+                ));
+            }
+            let program = parse(format!("f({keyword})")).unwrap();
+            assert!(matches!(
+                program[0].inner(),
+                ast::RootExpr::Error(Error::ParseError { .. })
+            ));
+        }
+    }
+
+    #[test]
+    fn contextual_in_and_keyword_fields_remain_ordinary_names() {
+        let program =
+            parse("in = [1]\n.for = .in\n.break = .continue\nfor_each(in) -> |_, in| { %in = in }")
+                .unwrap();
+        assert_eq!(program.len(), 4);
+        assert!(
+            program
+                .iter()
+                .all(|statement| matches!(statement.inner(), ast::RootExpr::Expr(_)))
+        );
+    }
+}

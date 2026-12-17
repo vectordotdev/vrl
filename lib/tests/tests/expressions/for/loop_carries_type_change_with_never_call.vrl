@@ -1,0 +1,10 @@
+# object: {"foo": {"a": 1, "b": 2}, "bar": 3}
+# result: ~
+# error[E103]
+
+x = "a"
+for _, _ in . {
+  .y = snakecase(x)
+  x = 1
+  .foo = remove!(.foo, ["a"])
+}

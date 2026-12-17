@@ -1,0 +1,23 @@
+# result: {"seen": "before", "final": 42, "sum": 14, "shadow": "outer"}
+
+x = "before"
+sum = 0
+index = "outer"
+for index, item in [1, 2, 3, 4] {
+  {
+    if index == 1 {
+      sum = sum + 10
+      continue
+    }
+  }
+  if item == 4 {
+    x = 42
+    break
+  }
+  .seen = snakecase(x)
+  sum = sum + item
+}
+.final = x
+.sum = sum
+.shadow = index
+.

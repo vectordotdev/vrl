@@ -6,8 +6,9 @@ pub use abort::Abort;
 pub use array::Array;
 pub use assignment::Assignment;
 pub use block::Block;
-pub use break_::Break;
+pub use break_::{Break, Continue};
 pub use container::{Container, Variant};
+pub use for_loop::For;
 #[allow(clippy::module_name_repetitions)]
 pub use function::FunctionExpression;
 pub use function_argument::FunctionArgument;
@@ -37,6 +38,7 @@ mod abort;
 mod array;
 mod block;
 pub(crate) mod break_;
+pub(crate) mod for_loop;
 mod function_argument;
 mod group;
 mod if_statement;
@@ -132,13 +134,15 @@ pub enum Expr {
     Abort(Abort),
     Return(Return),
     Break(Break),
+    Continue(Continue),
+    For(Box<For>),
 }
 
 impl Expr {
     pub fn as_str(&self) -> &str {
         use Expr::{
-            Abort, Assignment, Break, Container, FunctionCall, IfStatement, Literal, Noop, Op,
-            Query, Return, Unary, Variable,
+            Abort, Assignment, Break, Container, Continue, For, FunctionCall, IfStatement, Literal,
+            Noop, Op, Query, Return, Unary, Variable,
         };
         use container::Variant::{Array, Block, Group, Object};
 
@@ -161,6 +165,8 @@ impl Expr {
             Abort(..) => "abort operation",
             Return(..) => "return",
             Break(..) => "break",
+            Continue(..) => "continue",
+            For(..) => "for loop",
         }
     }
 
@@ -241,8 +247,8 @@ impl Expr {
 impl Expression for Expr {
     fn resolve(&self, ctx: &mut Context) -> Resolved {
         use Expr::{
-            Abort, Assignment, Break, Container, FunctionCall, IfStatement, Literal, Noop, Op,
-            Query, Return, Unary, Variable,
+            Abort, Assignment, Break, Container, Continue, For, FunctionCall, IfStatement, Literal,
+            Noop, Op, Query, Return, Unary, Variable,
         };
 
         ctx.checkpoint()?;
@@ -261,13 +267,15 @@ impl Expression for Expr {
             Abort(v) => v.resolve(ctx),
             Return(v) => v.resolve(ctx),
             Break(v) => v.resolve(ctx),
+            Continue(v) => v.resolve(ctx),
+            For(v) => v.resolve(ctx),
         }
     }
 
     fn resolve_unused(&self, ctx: &mut Context) -> Result<(), ExpressionError> {
         use Expr::{
-            Abort, Assignment, Break, Container, FunctionCall, IfStatement, Literal, Noop, Op,
-            Query, Return, Unary, Variable,
+            Abort, Assignment, Break, Container, Continue, For, FunctionCall, IfStatement, Literal,
+            Noop, Op, Query, Return, Unary, Variable,
         };
 
         ctx.checkpoint()?;
@@ -286,13 +294,15 @@ impl Expression for Expr {
             Abort(v) => v.resolve_unused(ctx),
             Return(v) => v.resolve_unused(ctx),
             Break(v) => v.resolve_unused(ctx),
+            Continue(v) => v.resolve_unused(ctx),
+            For(v) => v.resolve_unused(ctx),
         }
     }
 
     fn resolve_constant(&self, state: &TypeState) -> Option<Value> {
         use Expr::{
-            Abort, Assignment, Break, Container, FunctionCall, IfStatement, Literal, Noop, Op,
-            Query, Return, Unary, Variable,
+            Abort, Assignment, Break, Container, Continue, For, FunctionCall, IfStatement, Literal,
+            Noop, Op, Query, Return, Unary, Variable,
         };
 
         match self {
@@ -309,13 +319,14 @@ impl Expression for Expr {
             Abort(v) => Expression::resolve_constant(v, state),
             Return(v) => Expression::resolve_constant(v, state),
             Break(v) => Expression::resolve_constant(v, state),
+            Continue(_) | For(_) => None,
         }
     }
 
     fn type_info(&self, state: &TypeState) -> TypeInfo {
         use Expr::{
-            Abort, Assignment, Break, Container, FunctionCall, IfStatement, Literal, Noop, Op,
-            Query, Return, Unary, Variable,
+            Abort, Assignment, Break, Container, Continue, For, FunctionCall, IfStatement, Literal,
+            Noop, Op, Query, Return, Unary, Variable,
         };
 
         match self {
@@ -332,6 +343,8 @@ impl Expression for Expr {
             Abort(v) => v.type_info(state),
             Return(v) => v.type_info(state),
             Break(v) => v.type_info(state),
+            Continue(v) => v.type_info(state),
+            For(v) => v.type_info(state),
         }
     }
 }
@@ -339,8 +352,8 @@ impl Expression for Expr {
 impl fmt::Display for Expr {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         use Expr::{
-            Abort, Assignment, Break, Container, FunctionCall, IfStatement, Literal, Noop, Op,
-            Query, Return, Unary, Variable,
+            Abort, Assignment, Break, Container, Continue, For, FunctionCall, IfStatement, Literal,
+            Noop, Op, Query, Return, Unary, Variable,
         };
 
         match self {
@@ -357,6 +370,8 @@ impl fmt::Display for Expr {
             Abort(v) => v.fmt(f),
             Return(v) => v.fmt(f),
             Break(v) => v.fmt(f),
+            Continue(v) => v.fmt(f),
+            For(v) => v.fmt(f),
         }
     }
 }

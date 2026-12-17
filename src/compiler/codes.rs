@@ -90,6 +90,12 @@ pub enum CompilerCode {
     FallibleExpr = 631,
     /// Break statement used outside of a loop or iterator.
     BreakOutsideLoop = 632,
+    /// A for loop iterable is not a collection.
+    NonCollectionIterable = 633,
+    /// An object iterable needs both a key and a value binding.
+    ObjectSingleVarPattern = 634,
+    /// A for loop pattern binds the same name twice.
+    DuplicatePatternIdent = 635,
     UnnecessaryNoop = 640,
     InvalidTarget = 641,
     InvalidParentPathSegment = 642,
@@ -210,6 +216,9 @@ mod tests {
                 CompilerCode::MergeNonObjects,
                 CompilerCode::NonBooleanNot,
                 CompilerCode::BreakOutsideLoop,
+                CompilerCode::NonCollectionIterable,
+                CompilerCode::ObjectSingleVarPattern,
+                CompilerCode::DuplicatePatternIdent,
             ),
             &exhaustive_codes!(VariableCode, VariableCode::UndefinedVariable,),
             &exhaustive_codes!(

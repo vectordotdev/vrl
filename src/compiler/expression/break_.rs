@@ -37,23 +37,66 @@ impl fmt::Display for Break {
     }
 }
 
-// -----------------------------------------------------------------------------
-
-#[derive(Debug)]
-pub struct Error {
+#[derive(Debug, Clone, PartialEq)]
+pub struct Continue {
     span: Span,
 }
 
-impl Error {
+impl Continue {
     #[must_use]
     pub fn new(span: Span) -> Self {
         Self { span }
     }
 }
 
+impl Expression for Continue {
+    fn resolve(&self, _ctx: &mut Context) -> Resolved {
+        Err(ExpressionError::Continue { span: self.span })
+    }
+
+    fn type_info(&self, state: &TypeState) -> TypeInfo {
+        TypeInfo::new(state, TypeDef::never())
+    }
+}
+
+impl fmt::Display for Continue {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("continue")
+    }
+}
+
+// -----------------------------------------------------------------------------
+
+#[derive(Debug)]
+pub struct Error {
+    span: Span,
+    jump: &'static str,
+}
+
+impl Error {
+    #[must_use]
+    pub fn new(span: Span) -> Self {
+        Self {
+            span,
+            jump: "break",
+        }
+    }
+
+    pub(crate) fn continue_(span: Span) -> Self {
+        Self {
+            span,
+            jump: "continue",
+        }
+    }
+}
+
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "break outside of loop or iterator")
+        if self.jump == "break" {
+            f.write_str("break outside of loop or iterator")
+        } else {
+            f.write_str("continue outside of loop")
+        }
     }
 }
 
@@ -66,7 +109,11 @@ impl DiagnosticMessage for Error {
 
     fn labels(&self) -> Vec<Label> {
         vec![Label::primary(
-            "break can only be used inside a loop or iterator",
+            if self.jump == "break" {
+                "break can only be used inside a loop or iterator"
+            } else {
+                "continue can only be used as a loop body statement"
+            },
             self.span,
         )]
     }

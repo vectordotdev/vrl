@@ -1,0 +1,6 @@
+# result: ["b", true, true]
+
+for _ in [1] {
+  .output = { if .bad == true { parse_int("1") } else { replace({ .value9 = true; replace({ .value8 = true; replace({ .value7 = true; replace({ .value6 = true; replace({ .value5 = true; replace({ .value4 = true; replace({ .value3 = true; replace({ .value2 = true; replace({ .value1 = true; "a" }, { .pattern1 = true; "a" }, { .replacement1 = true; "b" }) }, { .pattern2 = true; "a" }, { .replacement2 = true; "b" }) }, { .pattern3 = true; "a" }, { .replacement3 = true; "b" }) }, { .pattern4 = true; "a" }, { .replacement4 = true; "b" }) }, { .pattern5 = true; "a" }, { .replacement5 = true; "b" }) }, { .pattern6 = true; "a" }, { .replacement6 = true; "b" }) }, { .pattern7 = true; "a" }, { .replacement7 = true; "b" }) }, { .pattern8 = true; "a" }, { .replacement8 = true; "b" }) }, { .pattern9 = true; "a" }, { .replacement9 = true; "b" }) } } ?? "z"
+}
+[.output, .value1, .pattern9]

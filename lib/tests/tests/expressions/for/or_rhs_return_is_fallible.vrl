@@ -1,0 +1,6 @@
+# result: ~
+# error[E103]
+
+for _ in [1] {
+  .x = false || { return 4 }
+}

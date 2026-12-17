@@ -13,6 +13,8 @@ pub use crud::*;
 
 use std::collections::BTreeMap;
 
+#[cfg(feature = "compiler")]
+pub(crate) use collection::EmptyState;
 pub use collection::{Collection, Field, Index, Unknown};
 
 use super::Value;

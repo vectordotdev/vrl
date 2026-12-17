@@ -1,0 +1,9 @@
+# result: "unchanged"
+
+result = "unchanged"
+for xs in [] {
+  for _item in xs {
+    result = 42
+  }
+}
+result

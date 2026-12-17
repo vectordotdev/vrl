@@ -3,9 +3,10 @@ use crate::compiler::expression::function_call::FunctionCallError;
 use crate::compiler::{
     CompileConfig, Function, Program, TypeDef,
     expression::{
-        Abort, Array, Assignment, Block, Break, Container, Expr, Expression, FunctionArgument,
-        FunctionCall, Group, IfStatement, Literal, Noop, Not, Object, Op, Predicate, Query, Return,
-        Target, Unary, Variable, assignment, break_, function_call, literal, predicate, query,
+        Abort, Array, Assignment, Block, Break, Container, Continue, Expr, Expression,
+        FunctionArgument, FunctionCall, Group, IfStatement, Literal, Noop, Not, Object, Op,
+        Predicate, Query, Return, Target, Unary, Variable, assignment, break_, function_call,
+        literal, predicate, query,
     },
     parser::ast::RootExpr,
     program::ProgramInfo,
@@ -17,7 +18,10 @@ use crate::path::{OwnedTargetPath, OwnedValuePath};
 use crate::prelude::expression;
 use crate::value::Value;
 
-use super::state::TypeState;
+use super::state::{ExternalEnv, TypeState};
+use for_loop::{LoopAnalysis, LoopFlow};
+
+mod for_loop;
 
 pub(crate) type DiagnosticsMessages = Vec<Box<dyn DiagnosticMessage>>;
 
@@ -63,6 +67,9 @@ pub struct Compiler<'a> {
 
     config: CompileConfig,
     in_breakable_context: bool,
+    loop_flow: Option<Box<LoopFlow>>,
+    loop_analysis: Option<Box<LoopAnalysis>>,
+    loop_returns: Option<ExternalEnv>,
 }
 
 // TODO: The diagnostic related code is in dire need of refactoring.
@@ -136,6 +143,9 @@ impl<'a> Compiler<'a> {
             pending_fallibilities: vec![],
             config,
             in_breakable_context: false,
+            loop_flow: None,
+            loop_analysis: None,
+            loop_returns: None,
         };
         let expressions = compiler.compile_root_exprs(ast, &mut state);
 
@@ -161,6 +171,7 @@ impl<'a> Compiler<'a> {
                     target_assignments: compiler.external_assignments,
                 },
                 initial_state,
+                loop_returns: compiler.loop_returns,
             },
             warnings: warnings.into(),
             config: compiler.config,
@@ -172,28 +183,47 @@ impl<'a> Compiler<'a> {
         &mut self,
         nodes: impl IntoIterator<Item = Node<ast::Expr>>,
         state: &mut TypeState,
+        statement: bool,
     ) -> Option<Vec<Expr>> {
         let mut exprs = vec![];
         for node in nodes {
-            let expr = self.compile_expr(node, state)?;
-            exprs.push(expr);
+            let compiled = self.compile_expr(node, state, statement);
+            match compiled {
+                Some(expr) => exprs.push(expr),
+                None if statement && self.exploring_loop() => {
+                    // Keep the diagnostic, but allow later statements to reveal
+                    // loop-carried types that could make this statement valid.
+                    exprs.push(Expr::Noop(Noop));
+                }
+                None => return None,
+            }
         }
         Some(exprs)
     }
 
-    fn compile_expr(&mut self, node: Node<ast::Expr>, state: &mut TypeState) -> Option<Expr> {
+    fn compile_expr(
+        &mut self,
+        node: Node<ast::Expr>,
+        state: &mut TypeState,
+        statement: bool,
+    ) -> Option<Expr> {
         use ast::Expr::{
-            Abort, Assignment, Break, Container, FunctionCall, IfStatement, Literal, Op, Query,
-            Return, Unary, Variable,
+            Abort, Assignment, Break, Container, Continue, For, FunctionCall, IfStatement, Literal,
+            Op, Query, Return, Unary, Variable,
         };
         let original_state = state.clone();
         let pre_compile_pending = self.pending_fallibilities.len();
+        let prior_merges = self.loop_flow.as_ref().map_or(0, |flow| flow.branch_merges);
 
         let span = node.span();
         let expr = match node.into_inner() {
             Literal(node) => self.compile_literal(node, state),
-            Container(node) => self.compile_container(node, state).map(Into::into),
-            IfStatement(node) => self.compile_if_statement(node, state).map(Into::into),
+            Container(node) => self
+                .compile_container(node, state, statement)
+                .map(Into::into),
+            IfStatement(node) => self
+                .compile_if_statement(node, state, statement)
+                .map(Into::into),
             Op(node) => self.compile_op(node, state).map(Into::into),
             Assignment(node) => self.compile_assignment(node, state).map(Into::into),
             Query(node) => self.compile_query(node, state).map(Into::into),
@@ -214,8 +244,23 @@ impl<'a> Compiler<'a> {
             Unary(node) => self.compile_unary(node, state).map(Into::into),
             Abort(node) => self.compile_abort(node, state).map(Into::into),
             Return(node) => self.compile_return(node, state).map(Into::into),
-            Break(node) => self.compile_break(&node, state).map(Into::into),
+            Break(node) => self.compile_break(&node, state, statement).map(Into::into),
+            Continue(node) => self
+                .compile_continue(&node, state, statement)
+                .map(Expr::Continue),
+            For(node) => self.compile_for(node, state),
         }?;
+
+        if matches!(expr, Expr::Abort(_) | Expr::Return(_))
+            && let Some(flow) = &mut self.loop_flow
+        {
+            if matches!(expr, Expr::Return(_)) && flow.reachable {
+                flow.record_return(state.external.clone());
+            }
+            if statement {
+                flow.reachable = false;
+            }
+        }
 
         // If the compiled expression is fallible and no sub-expression has
         // already pushed an entry for it, record this expression as the
@@ -223,7 +268,18 @@ impl<'a> Compiler<'a> {
         // counting (e.g. `a + b()` where b is fallible already pushed) means
         // checking that the pending stack didn't grow during compilation.
         let type_def = expr.type_info(&original_state).result;
-        if type_def.is_fallible() && self.pending_fallibilities.len() == pre_compile_pending {
+        // A statement block with an early exit was compiled using only the states
+        // that can reach its following statements. Its ordinary type replay merges
+        // those states again, so rely on the fallibility recorded by its children.
+        let adjusted_flow = statement
+            && self
+                .loop_flow
+                .as_ref()
+                .is_some_and(|flow| flow.branch_merges != prior_merges);
+        if !adjusted_flow
+            && type_def.is_fallible()
+            && self.pending_fallibilities.len() == pre_compile_pending
+        {
             self.pending_fallibilities
                 .push(CompilerError::ExpressionError(
                     expression::ExpressionError::Fallible { span },
@@ -247,6 +303,7 @@ impl<'a> Compiler<'a> {
                     return self.compile_expr(
                         Node::new(span, template.rewrite_to_concatenated_strings()),
                         state,
+                        false,
                     );
                 }
             }
@@ -275,12 +332,13 @@ impl<'a> Compiler<'a> {
         &mut self,
         node: Node<ast::Container>,
         state: &mut TypeState,
+        statement: bool,
     ) -> Option<Container> {
         use ast::Container::{Array, Block, Group, Object};
 
         let variant = match node.into_inner() {
             Group(node) => self.compile_group(*node, state)?.into(),
-            Block(node) => self.compile_block(node, state)?.into(),
+            Block(node) => self.compile_block(node, state, statement)?.into(),
             Array(node) => self.compile_array(node, state)?.into(),
             Object(node) => self.compile_object(node, state)?.into(),
         };
@@ -289,7 +347,7 @@ impl<'a> Compiler<'a> {
     }
 
     fn compile_group(&mut self, node: Node<ast::Group>, state: &mut TypeState) -> Option<Group> {
-        let expr = self.compile_expr(node.into_inner().into_inner(), state)?;
+        let expr = self.compile_expr(node.into_inner().into_inner(), state, false)?;
 
         Some(Group::new(expr))
     }
@@ -306,7 +364,7 @@ impl<'a> Compiler<'a> {
                 RootExpr::Expr(node_expr) => {
                     self.pending_fallibilities.clear();
 
-                    let compiled = self.compile_expr(node_expr, state);
+                    let compiled = self.compile_expr(node_expr, state, true);
 
                     // Flush whatever fallibilities are still pending,
                     // regardless of whether the root expression itself
@@ -331,8 +389,13 @@ impl<'a> Compiler<'a> {
         node_exprs
     }
 
-    fn compile_block(&mut self, node: Node<ast::Block>, state: &mut TypeState) -> Option<Block> {
-        self.compile_block_with_type(node, state)
+    fn compile_block(
+        &mut self,
+        node: Node<ast::Block>,
+        state: &mut TypeState,
+        statement: bool,
+    ) -> Option<Block> {
+        self.compile_block_with_type(node, state, statement)
             .map(|(block, _type_def)| block)
     }
 
@@ -340,20 +403,36 @@ impl<'a> Compiler<'a> {
         &mut self,
         node: Node<ast::Block>,
         state: &mut TypeState,
+        statement: bool,
     ) -> Option<(Block, TypeDef)> {
         let original_state = state.clone();
-        let exprs = self.compile_exprs(node.into_inner(), state)?;
+        let prior_merges = self.loop_flow.as_ref().map_or(0, |flow| flow.branch_merges);
+        let exprs = self.compile_exprs(node.into_inner(), state, statement)?;
         let block = Block::new_scoped(exprs);
 
         // The type information from `compile_exprs` doesn't applying the "scoping" from the block.
         // This is recalculated using the block.
-        *state = original_state;
-        let result = block.apply_type_info(state);
-        Some((block, result))
+        if statement
+            && self
+                .loop_flow
+                .as_ref()
+                .is_some_and(|flow| flow.branch_merges != prior_merges)
+        {
+            state.local = original_state
+                .local
+                .clone()
+                .apply_child_scope(std::mem::take(&mut state.local));
+            let result = block.type_info(&original_state).result;
+            Some((block, result))
+        } else {
+            *state = original_state;
+            let result = block.apply_type_info(state);
+            Some((block, result))
+        }
     }
 
     fn compile_array(&mut self, node: Node<ast::Array>, state: &mut TypeState) -> Option<Array> {
-        let exprs = self.compile_exprs(node.into_inner(), state)?;
+        let exprs = self.compile_exprs(node.into_inner(), state, false)?;
 
         Some(Array::new(exprs))
     }
@@ -362,7 +441,7 @@ impl<'a> Compiler<'a> {
         let (keys, exprs): (Vec<String>, Vec<Option<Expr>>) = node
             .into_inner()
             .into_iter()
-            .map(|(k, expr)| (k.into_inner(), self.compile_expr(expr, state)))
+            .map(|(k, expr)| (k.into_inner(), self.compile_expr(expr, state, false)))
             .unzip();
 
         let exprs = exprs.into_iter().collect::<Option<Vec<_>>>()?;
@@ -379,6 +458,7 @@ impl<'a> Compiler<'a> {
         &mut self,
         node: Node<ast::IfStatement>,
         state: &mut TypeState,
+        statement: bool,
     ) -> Option<IfStatement> {
         let ast::IfStatement {
             predicate,
@@ -393,13 +473,23 @@ impl<'a> Compiler<'a> {
             .map_err(|err| self.diagnostics.push(Box::new(err)))
             .ok()?;
 
+        if statement && self.loop_flow.as_ref().is_some_and(|flow| flow.reachable) {
+            return self.compile_loop_if_branches(
+                predicate,
+                if_node,
+                else_node,
+                state,
+                original_state,
+            );
+        }
+
         let after_predicate_state = state.clone();
 
-        let if_block = self.compile_block(if_node, state)?;
+        let if_block = self.compile_block(if_node, state, statement)?;
 
         let else_block = if let Some(else_node) = else_node {
             *state = after_predicate_state;
-            Some(self.compile_block(else_node, state)?)
+            Some(self.compile_block(else_node, state, statement)?)
         } else {
             None
         };
@@ -429,8 +519,8 @@ impl<'a> Compiler<'a> {
 
         self.consuming_fallibility(|c| {
             let exprs = match predicate {
-                One(node) => vec![c.compile_expr(*node, state)?],
-                Many(nodes) => c.compile_exprs(nodes, state)?,
+                One(node) => vec![c.compile_expr(*node, state, false)?],
+                Many(nodes) => c.compile_exprs(nodes, state, false)?,
             };
 
             // The predicate's own fallibility is anything pushed during its
@@ -461,7 +551,7 @@ impl<'a> Compiler<'a> {
         let pre_op_pending = self.pending_fallibilities.len();
 
         let lhs_span = lhs.span();
-        let lhs = Node::new(lhs_span, self.compile_expr(*lhs, state)?);
+        let lhs = Node::new(lhs_span, self.compile_expr(*lhs, state, false)?);
 
         // `??` consumes any fallibility produced by the lhs.
         if opcode.inner() == &Opcode::Err {
@@ -469,10 +559,14 @@ impl<'a> Compiler<'a> {
         }
 
         let rhs_span = rhs.span();
-        let rhs = Node::new(rhs_span, self.compile_expr(*rhs, state)?);
+        let rhs = Node::new(rhs_span, self.compile_expr(*rhs, state, false)?);
 
         let op = match Op::new(lhs, opcode, rhs, state) {
-            Ok(op) => op,
+            Ok(mut op) => {
+                op.check_wrapped_return =
+                    self.loop_flow.as_ref().is_some_and(|flow| flow.may_iterate);
+                op
+            }
             Err(err) => {
                 // The op itself failed (e.g. `1 ?? x` is rejected as
                 // unnecessary error coalescing). Sub-expression fallibilities
@@ -553,7 +647,7 @@ impl<'a> Compiler<'a> {
                 match op {
                     AssignmentOp::Assign => {
                         let expr = self
-                            .compile_expr(*expr, state)
+                            .compile_expr(*expr, state, false)
                             .map(|expr| Box::new(Node::new(span, expr)))
                             .or_else(|| {
                                 self.skip_missing_assignment_target(&target.clone().into_inner());
@@ -574,7 +668,7 @@ impl<'a> Compiler<'a> {
                 let node = match op {
                     AssignmentOp::Assign => {
                         let expr = self
-                            .compile_expr(*expr, state)
+                            .compile_expr(*expr, state, false)
                             .map(|expr| Box::new(Node::new(span, expr)))
                             .or_else(|| {
                                 self.skip_missing_assignment_target(&ok.clone().into_inner());
@@ -702,7 +796,7 @@ impl<'a> Compiler<'a> {
                 Target::Internal(variable)
             }
             Container(container) => {
-                let container = self.compile_container(Node::new(span, container), state)?;
+                let container = self.compile_container(Node::new(span, container), state, false)?;
                 Target::Container(container)
             }
             FunctionCall(call) => {
@@ -791,7 +885,11 @@ impl<'a> Compiler<'a> {
                         let span = block.span();
                         let prev_breakable = self.in_breakable_context;
                         self.in_breakable_context = builder.supports_break();
-                        let compiled = self.compile_block_with_type(block, state);
+                        let outer_loop = self.loop_flow.take();
+                        let outer_returns = self.loop_returns.take();
+                        let compiled = self.compile_block_with_type(block, state, false);
+                        self.loop_returns = outer_returns;
+                        self.loop_flow = outer_loop;
                         self.in_breakable_context = prev_breakable;
                         match compiled {
                             Some(block_with_type) => Some(Node::new(span, block_with_type)),
@@ -838,7 +936,7 @@ impl<'a> Compiler<'a> {
             expr: ast_expr,
         } = node.into_inner();
         let span = ast_expr.span();
-        let expr = self.compile_expr(ast_expr, state)?;
+        let expr = self.compile_expr(ast_expr, state, false)?;
         let node = Node::new(span, expr);
 
         Some(FunctionArgument::new(ident, node))
@@ -876,7 +974,7 @@ impl<'a> Compiler<'a> {
     fn compile_not(&mut self, node: Node<ast::Not>, state: &mut TypeState) -> Option<Not> {
         let (not, expr) = node.into_inner().take();
 
-        let node = Node::new(expr.span(), self.compile_expr(*expr, state)?);
+        let node = Node::new(expr.span(), self.compile_expr(*expr, state, false)?);
 
         Not::new(node, not.span(), state)
             .map_err(|err| self.diagnostics.push(Box::new(err)))
@@ -888,9 +986,10 @@ impl<'a> Compiler<'a> {
         let (span, abort) = node.take();
         self.consuming_fallibility(|c| {
             let message = match abort.message {
-                Some(node) => {
-                    Some((*node).map_option(|expr| c.compile_expr(Node::new(span, expr), state))?)
-                }
+                Some(node) => Some(
+                    (*node)
+                        .map_option(|expr| c.compile_expr(Node::new(span, expr), state, false))?,
+                ),
                 None => None,
             };
 
@@ -903,7 +1002,7 @@ impl<'a> Compiler<'a> {
     fn compile_return(&mut self, node: Node<ast::Return>, state: &mut TypeState) -> Option<Return> {
         let (span, r#return) = node.take();
         self.consuming_fallibility(|c| {
-            let expr = c.compile_expr(*r#return.expr, state)?;
+            let expr = c.compile_expr(*r#return.expr, state, false)?;
             let node = Node::new(span, expr);
 
             Return::new(span, node, state)
@@ -912,14 +1011,38 @@ impl<'a> Compiler<'a> {
         })
     }
 
-    fn compile_break(&mut self, node: &Node<ast::Break>, _state: &mut TypeState) -> Option<Break> {
+    fn compile_break(
+        &mut self,
+        node: &Node<ast::Break>,
+        state: &TypeState,
+        statement: bool,
+    ) -> Option<Break> {
         let span = node.span();
-        if !self.in_breakable_context {
+        if let Some(flow) = self.loop_flow.as_mut().filter(|_| statement) {
+            flow.jump(state, true);
+        } else if !self.in_breakable_context {
             self.diagnostics.push(Box::new(break_::Error::new(span)));
             return None;
         }
 
         Some(Break::new(span))
+    }
+
+    fn compile_continue(
+        &mut self,
+        node: &Node<ast::Continue>,
+        state: &TypeState,
+        statement: bool,
+    ) -> Option<Continue> {
+        let span = node.span();
+        if let Some(flow) = self.loop_flow.as_mut().filter(|_| statement) {
+            flow.jump(state, false);
+            Some(Continue::new(span))
+        } else {
+            self.diagnostics
+                .push(Box::new(break_::Error::continue_(span)));
+            None
+        }
     }
 
     fn handle_parser_error(&mut self, error: crate::parser::Error) {
@@ -959,6 +1082,42 @@ mod tests {
             .info()
             .target_queries
             .clone()
+    }
+
+    #[test]
+    fn displays_for_iterable_as_vrl() {
+        let program = crate::compiler::compile("for _ in [1, 2] { null }", &[])
+            .unwrap()
+            .program;
+        let expr = &program.expressions.exprs()[0];
+        assert_eq!(expr.to_string(), "for _ in [1, 2] {\n\tnull\n}");
+    }
+
+    #[test]
+    fn includes_writes_before_a_loops_return_in_the_output_schema() {
+        let program = crate::compiler::compile(
+            r#"
+                .result = 1
+                for _ in [1] {
+                    for _ in [2] {
+                        .result = "returned"
+                        return null
+                    }
+                }
+                .result = 2
+            "#,
+            &[],
+        )
+        .unwrap()
+        .program;
+        let info = program.final_type_info();
+        assert_eq!(
+            info.state
+                .external
+                .target_kind()
+                .get(&owned_value_path!("result")),
+            crate::value::Kind::integer().or_bytes(),
+        );
     }
 
     #[test]

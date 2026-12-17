@@ -1,0 +1,6 @@
+# result: ~
+# error[E632]
+
+for _ in [1] {
+  .result = { break }
+}
