@@ -1,0 +1,4 @@
+# result: "function call error for \"to_float\" at (15:48): can't convert out of range timestamp"
+
+_value, err = to_float(t'0001-01-01T00:00:00Z')
+err

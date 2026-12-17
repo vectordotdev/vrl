@@ -27,7 +27,8 @@
     ]
   },
   "internal_failure_reasons": [
-    "`value` is not a supported float representation."
+    "`value` is not a supported float representation.",
+    "`value` is a timestamp that cannot be represented in nanoseconds. Result is too large or too small for a 64 bit integer."
   ],
   "examples": [
     {
@@ -37,7 +38,7 @@
     },
     {
       "title": "Coerce to a float (timestamp)",
-      "source": "to_float(t'2020-12-30T22:20:53.824727Z')",
+      "source": "to_float!(t'2020-12-30T22:20:53.824727Z')",
       "return": 1609366853.824727
     },
     {
