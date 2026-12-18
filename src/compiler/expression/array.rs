@@ -23,6 +23,10 @@ impl Array {
     pub(crate) fn into_inner(self) -> Vec<Expr> {
         self.inner
     }
+
+    pub(crate) fn exprs_mut(&mut self) -> std::slice::IterMut<'_, Expr> {
+        self.inner.iter_mut()
+    }
 }
 
 impl Deref for Array {
