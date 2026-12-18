@@ -1,0 +1,9 @@
+# object: { "a": false }
+# result: ["fallback", { "bytes": true, "null": true }]
+
+# `x` is false, so the right-hand side is short-circuited and `z` is never assigned.
+# It reads as `null` at runtime, so its type must include `null`.
+x = to_bool(.a) ?? false
+_r = x && ((z = "str") == "str")
+
+[upcase(z) ?? "fallback", type_def(z)]
