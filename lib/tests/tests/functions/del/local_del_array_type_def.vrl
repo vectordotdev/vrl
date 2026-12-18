@@ -1,0 +1,5 @@
+# result: {"undefined": true}
+
+x = ["a"]
+del(x[0])
+type_def(x[0])

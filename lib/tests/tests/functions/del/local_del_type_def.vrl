@@ -1,0 +1,5 @@
+# result: {"object": {"b": {"integer": true}}}
+
+x = {"a": "b", "b": 6}
+del(x.a)
+type_def(x)
