@@ -91,7 +91,7 @@ impl Function for Find {
             pattern,
             from,
         }
-        .as_expr())
+        .into())
     }
 }
 

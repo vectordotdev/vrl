@@ -65,7 +65,7 @@ impl Function for IsBoolean {
     ) -> Compiled {
         let value = arguments.required("value");
 
-        Ok(IsBooleanFn { value }.as_expr())
+        Ok(IsBooleanFn { value }.into())
     }
 }
 

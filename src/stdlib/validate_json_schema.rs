@@ -184,7 +184,7 @@ impl Function for ValidateJsonSchema {
             schema_path: PathBuf::from(schema_file_path),
             ignore_unknown_formats,
         }
-        .as_expr())
+        .into())
     }
 
     #[cfg(target_arch = "wasm32")]
@@ -194,14 +194,14 @@ impl Function for ValidateJsonSchema {
         ctx: &mut FunctionCompileContext,
         _arguments: ArgumentList,
     ) -> Compiled {
-        Ok(super::WasmUnsupportedFunction::new(ctx.span(), TypeDef::bytes().fallible()).as_expr())
+        Ok(super::WasmUnsupportedFunction::new(ctx.span(), TypeDef::bytes().fallible()).into())
     }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 mod non_wasm {
     use super::{
-        Context, Expression, FunctionExpression, Resolved, TypeDef, VrlValueConvert, state,
+        Context, Expression, FunctionExpression, Resolved, TypeDef, state,
     };
     use crate::prelude::ExpressionError;
     use crate::stdlib::json_utils::bom::StripBomFromUTF8;

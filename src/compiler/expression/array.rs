@@ -19,6 +19,10 @@ impl Array {
     pub(crate) fn new(inner: Vec<Expr>) -> Self {
         Self { inner }
     }
+
+    pub(crate) fn into_inner(self) -> Vec<Expr> {
+        self.inner
+    }
 }
 
 impl Deref for Array {

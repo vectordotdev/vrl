@@ -17,6 +17,7 @@ use crate::compiler::{
     value::Kind,
 };
 use crate::diagnostic::{DiagnosticMessage, Label, Note, Severity, Urls};
+use crate::path::OwnedTargetPath;
 use crate::prelude::Note::SeeErrorDocs;
 use crate::value::Value;
 
@@ -47,13 +48,11 @@ pub(crate) struct Builder<'a> {
 pub(crate) struct CallCompilationResult {
     pub(crate) function_call: FunctionCall,
     pub(crate) error: Option<FunctionCallError>,
+    /// Paths of the target that the function reported reading while it compiled.
+    pub(crate) target_queries: Vec<OwnedTargetPath>,
 }
 
 impl<'a> Builder<'a> {
-    pub(crate) fn get_arg_list(&self) -> &ArgumentList {
-        &self.list
-    }
-
     pub(crate) fn supports_break(&self) -> bool {
         self.function
             .closure()
@@ -221,19 +220,21 @@ impl<'a> Builder<'a> {
         }
 
         // Check missing required arguments.
-        function
-            .parameters()
-            .iter()
-            .enumerate()
-            .filter(|(_, p)| p.required)
-            .filter(|(_, p)| !list.keywords().contains(&p.keyword))
-            .try_for_each(|(i, p)| -> Result<_, _> {
-                Err(FunctionCallError::MissingArgument {
-                    call_span,
-                    keyword: p.keyword,
-                    position: i,
+        if let Some((position, parameter)) =
+            function
+                .parameters()
+                .iter()
+                .enumerate()
+                .find(|(_, parameter)| {
+                    parameter.required && !list.arguments.contains_key(parameter.keyword)
                 })
-            })?;
+        {
+            return Err(FunctionCallError::MissingArgument {
+                call_span,
+                keyword: parameter.keyword,
+                position,
+            });
+        }
 
         // Check function closure validity.
         let closure = Self::check_closure(
@@ -479,15 +480,12 @@ impl<'a> Builder<'a> {
 
         let expr = self
             .function
-            .compile(
-                state_before_function_args,
-                &mut compile_ctx,
-                self.list.clone(),
-            )
+            .compile(state_before_function_args, &mut compile_ctx, self.list)
             .map_err(|error| FunctionCallError::Compilation { call_span, error })?;
 
         // Re-insert the external context into the compiler state.
-        *config = compile_ctx.into_config();
+        let (compile_config, target_queries) = compile_ctx.into_parts();
+        *config = compile_config;
 
         // Asking for an infallible function to abort on error makes no sense.
         // We consider this an error at compile-time, because it makes the
@@ -551,6 +549,7 @@ impl<'a> Builder<'a> {
                 warnings,
             },
             error: invalid_argument_error,
+            target_queries,
         })
     }
 
@@ -1452,7 +1451,7 @@ mod tests {
             _ctx: &mut FunctionCompileContext,
             _arguments: ArgumentList,
         ) -> crate::compiler::function::Compiled {
-            Ok(Fn.as_expr())
+            Ok(Fn.into())
         }
     }
 

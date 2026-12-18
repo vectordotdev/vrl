@@ -71,6 +71,12 @@ pub trait Function: Send + Sync + fmt::Debug {
         true
     }
 
+    /// Whether the compiler should warn when a call's result is discarded.
+    /// Functions typically called for their effects can return `false`.
+    fn warn_on_unused_result(&self) -> bool {
+        true
+    }
+
     /// One or more examples demonstrating usage of the function in VRL source
     /// code.
     fn examples(&self) -> &'static [Example];
@@ -202,12 +208,17 @@ macro_rules! example {
 pub struct FunctionCompileContext {
     span: Span,
     config: CompileConfig,
+    target_queries: Vec<OwnedTargetPath>,
 }
 
 impl FunctionCompileContext {
     #[must_use]
     pub fn new(span: Span, config: CompileConfig) -> Self {
-        Self { span, config }
+        Self {
+            span,
+            config,
+            target_queries: Vec::new(),
+        }
     }
 
     /// Span information for the function call.
@@ -236,6 +247,21 @@ impl FunctionCompileContext {
     #[must_use]
     pub fn into_config(self) -> CompileConfig {
         self.config
+    }
+
+    /// Records a path of the target that the function reads, in addition to the queries passed to
+    /// it as arguments.
+    ///
+    /// Recorded paths are added to [`ProgramInfo::target_queries`](crate::compiler::ProgramInfo),
+    /// which targets can use to prepare only the fields a program reads. For example, `unnest`
+    /// records the root of its target, because it copies the rest of the target around each
+    /// element of the array.
+    pub fn record_target_query(&mut self, path: OwnedTargetPath) {
+        self.target_queries.push(path);
+    }
+
+    pub(crate) fn into_parts(self) -> (CompileConfig, Vec<OwnedTargetPath>) {
+        (self.config, self.target_queries)
     }
 }
 
@@ -358,13 +384,16 @@ impl Parameter {
         kind_from_bits(self.kind)
     }
 
-    #[allow(arithmetic_overflow)]
+    pub(crate) fn array_element_kind(&self) -> Option<Kind> {
+        self.has_element_kind_constraint()
+            .then(|| kind_from_bits(self.element_kind))
+    }
+
     #[must_use]
     pub fn kind(&self) -> Kind {
         let mut kind = self.kind_without_element_constraint();
 
-        if (self.kind & kind::ARRAY) == kind::ARRAY && self.element_kind != kind::ANY {
-            let element = kind_from_bits(self.element_kind);
+        if let Some(element) = self.array_element_kind() {
             kind.add_array(Collection::from_unknown(element));
         }
 
@@ -373,7 +402,7 @@ impl Parameter {
 }
 
 #[allow(arithmetic_overflow)]
-fn kind_from_bits(n: u16) -> Kind {
+pub(crate) fn kind_from_bits(n: u16) -> Kind {
     let mut kind = Kind::never();
 
     if (n & kind::BYTES) == kind::BYTES {
@@ -578,7 +607,7 @@ impl ArgumentList {
             .map(|expr| match expr {
                 Expr::Container(Container {
                     variant: Variant::Object(object),
-                }) => Ok((*object).clone()),
+                }) => Ok(object.into_inner()),
                 expr => Err(Error::UnexpectedExpression {
                     keyword,
                     expected: "object",
@@ -600,7 +629,7 @@ impl ArgumentList {
             .map(|expr| match expr {
                 Expr::Container(Container {
                     variant: Variant::Array(array),
-                }) => Ok((*array).clone()),
+                }) => Ok(array.into_inner()),
                 expr => Err(Error::UnexpectedExpression {
                     keyword,
                     expected: "array",
@@ -623,10 +652,6 @@ impl ArgumentList {
         self.optional_closure()
             .cloned()
             .ok_or(Error::ExpectedFunctionClosure)
-    }
-
-    pub(crate) fn keywords(&self) -> Vec<&'static str> {
-        self.arguments.keys().copied().collect::<Vec<_>>()
     }
 
     pub(crate) fn insert(&mut self, k: &'static str, v: Expr) {

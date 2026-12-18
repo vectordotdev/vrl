@@ -46,7 +46,7 @@ impl Function for DecodePercent {
     ) -> Compiled {
         let value = arguments.required("value");
 
-        Ok(DecodePercentFn { value }.as_expr())
+        Ok(DecodePercentFn { value }.into())
     }
 
     fn examples(&self) -> &'static [Example] {

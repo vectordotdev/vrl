@@ -8,29 +8,66 @@ use std::cmp::Ordering;
 use std::collections::{BTreeMap, btree_map};
 use std::fmt;
 use std::hash::{Hash, Hasher};
+use std::ops::RangeFull;
 
+use super::json_size::{
+    self, JsonSizeCache, object_size, with_entry, with_replaced, without_entry,
+};
 use super::{KeyString, Value};
 
 /// The storage mapping for the `Object` variant.
 ///
 /// Iteration order is sorted by key.
+///
+/// The map caches its estimated JSON size. Every method that changes the map
+/// must either update that cache in place or invalidate it; in particular, any
+/// method handing out `&mut Value` must invalidate it, since the caller can
+/// change the value arbitrarily.
 #[derive(Clone, Default)]
 pub struct ObjectMap {
     map: BTreeMap<KeyString, Value>,
+    json_size: JsonSizeCache,
 }
 
 impl ObjectMap {
     #[inline]
     #[must_use]
     pub fn new() -> Self {
+        Self::from_map(BTreeMap::new())
+    }
+
+    #[inline]
+    fn from_map(map: BTreeMap<KeyString, Value>) -> Self {
         Self {
-            map: BTreeMap::new(),
+            map,
+            json_size: JsonSizeCache::default(),
         }
     }
 
     #[inline]
     pub fn insert(&mut self, key: KeyString, value: Value) -> Option<Value> {
-        self.map.insert(key, value)
+        match self.json_size.get() {
+            None => self.map.insert(key, value),
+            Some(size) => self.insert_sized(size, key, value),
+        }
+    }
+
+    /// Kept out of line so that `insert` stays small on maps that were never
+    /// measured, such as those being built by a decoder.
+    #[inline(never)]
+    fn insert_sized(&mut self, size: usize, key: KeyString, value: Value) -> Option<Value> {
+        let key_len = key.len();
+        let new_size = value.cheap_json_size();
+        let was_empty = self.map.is_empty();
+        let old = self.map.insert(key, value);
+        let size = new_size.and_then(|new_size| match &old {
+            None => Some(with_entry(size, key_len, new_size, was_empty)),
+            Some(old) => old
+                .cheap_json_size()
+                .map(|old_size| with_replaced(size, old_size, new_size)),
+        });
+        self.json_size.set(size);
+        old
     }
 
     #[inline]
@@ -41,12 +78,47 @@ impl ObjectMap {
 
     #[inline]
     pub fn get_mut(&mut self, key: &str) -> Option<&mut Value> {
-        self.map.get_mut(key)
+        let value = self.map.get_mut(key);
+        if value.is_some() {
+            self.json_size.invalidate();
+        }
+        value
     }
 
     #[inline]
     pub fn remove(&mut self, key: &str) -> Option<Value> {
-        self.map.remove(key)
+        let Some(size) = self.json_size.get() else {
+            return self.map.remove(key);
+        };
+        let old = self.map.remove(key)?;
+        let size = old
+            .cheap_json_size()
+            .map(|old_size| without_entry(size, key.len(), old_size, self.map.is_empty()));
+        self.json_size.set(size);
+        Some(old)
+    }
+
+    /// Returns the estimated size in bytes of this object once encoded as
+    /// JSON, computing and caching it if needed.
+    ///
+    /// See [`Value::estimated_json_encoded_size`].
+    #[must_use]
+    pub fn estimated_json_encoded_size(&self) -> usize {
+        if let Some(size) = self.json_size.load() {
+            return size;
+        }
+        let size = object_size(
+            self.map
+                .iter()
+                .map(|(key, value)| (key.len(), value.estimated_json_encoded_size())),
+        );
+        self.json_size.store(size);
+        size
+    }
+
+    #[inline]
+    pub(super) fn cached_json_size(&self) -> Option<usize> {
+        self.json_size.load()
     }
 
     #[inline]
@@ -70,6 +142,7 @@ impl ObjectMap {
     #[inline]
     pub fn clear(&mut self) {
         self.map.clear();
+        self.json_size.set(Some(json_size::empty_object_size()));
     }
 
     #[must_use]
@@ -83,6 +156,7 @@ impl ObjectMap {
     }
 
     pub fn values_mut(&mut self) -> ObjectMapValuesMut<'_> {
+        self.json_size.invalidate();
         ObjectMapValuesMut(self.map.values_mut())
     }
 
@@ -92,6 +166,7 @@ impl ObjectMap {
     }
 
     pub fn iter_mut(&mut self) -> ObjectMapIterMut<'_> {
+        self.json_size.invalidate();
         ObjectMapIterMut(self.map.iter_mut())
     }
 
@@ -107,6 +182,7 @@ impl ObjectMap {
 
     #[inline]
     pub fn entry(&mut self, key: KeyString) -> ObjectMapEntry<'_> {
+        self.json_size.invalidate();
         match self.map.entry(key) {
             btree_map::Entry::Occupied(entry) => {
                 ObjectMapEntry::Occupied(ObjectMapOccupiedEntry(entry))
@@ -120,7 +196,22 @@ impl ObjectMap {
     where
         F: FnMut(&KeyString, &mut Value) -> bool,
     {
+        self.json_size.invalidate();
         self.map.retain(|k, v| f(k, v));
+    }
+
+    /// Removes and yields, in key order, the entries for which `pred` returns
+    /// `true`.
+    ///
+    /// Entries the iterator does not reach stay in the map, so dropping it early
+    /// keeps them, as with [`BTreeMap::extract_if`].
+    #[inline]
+    pub fn extract_if<F>(&mut self, pred: F) -> ObjectMapExtractIf<'_, F>
+    where
+        F: FnMut(&KeyString, &mut Value) -> bool,
+    {
+        self.json_size.invalidate();
+        ObjectMapExtractIf(self.map.extract_if(.., pred))
     }
 
     /// Insert a new empty child `ObjectMap` at the given key and return a
@@ -133,6 +224,7 @@ impl ObjectMap {
     /// insertion.
     #[inline]
     pub fn insert_child(&mut self, key: KeyString) -> &mut ObjectMap {
+        self.json_size.invalidate();
         let child = Value::Object(ObjectMap::new());
         let slot = match self.map.entry(key) {
             btree_map::Entry::Occupied(mut entry) => {
@@ -275,6 +367,27 @@ impl Iterator for ObjectMapIntoValues {
 pub struct ObjectMapIntoIter(btree_map::IntoIter<KeyString, Value>);
 
 impl Iterator for ObjectMapIntoIter {
+    type Item = (KeyString, Value);
+
+    #[inline]
+    fn next(&mut self) -> Option<Self::Item> {
+        self.0.next()
+    }
+
+    #[inline]
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        self.0.size_hint()
+    }
+}
+
+pub struct ObjectMapExtractIf<'a, F>(btree_map::ExtractIf<'a, KeyString, Value, RangeFull, F>)
+where
+    F: FnMut(&KeyString, &mut Value) -> bool;
+
+impl<F> Iterator for ObjectMapExtractIf<'_, F>
+where
+    F: FnMut(&KeyString, &mut Value) -> bool,
+{
     type Item = (KeyString, Value);
 
     #[inline]
@@ -434,15 +547,14 @@ impl<'a> IntoIterator for &'a mut ObjectMap {
 impl FromIterator<(KeyString, Value)> for ObjectMap {
     #[inline]
     fn from_iter<I: IntoIterator<Item = (KeyString, Value)>>(iter: I) -> Self {
-        Self {
-            map: BTreeMap::from_iter(iter),
-        }
+        Self::from_map(BTreeMap::from_iter(iter))
     }
 }
 
 impl Extend<(KeyString, Value)> for ObjectMap {
     #[inline]
     fn extend<I: IntoIterator<Item = (KeyString, Value)>>(&mut self, iter: I) {
+        self.json_size.invalidate();
         self.map.extend(iter);
     }
 }
@@ -450,14 +562,14 @@ impl Extend<(KeyString, Value)> for ObjectMap {
 impl<const N: usize> From<[(KeyString, Value); N]> for ObjectMap {
     #[inline]
     fn from(arr: [(KeyString, Value); N]) -> Self {
-        arr.into_iter().collect()
+        Self::from_map(BTreeMap::from(arr))
     }
 }
 
 impl From<BTreeMap<KeyString, Value>> for ObjectMap {
     #[inline]
     fn from(map: BTreeMap<KeyString, Value>) -> Self {
-        Self { map }
+        Self::from_map(map)
     }
 }
 
@@ -505,6 +617,81 @@ impl ::serde::Serialize for ObjectMap {
 impl<'de> ::serde::Deserialize<'de> for ObjectMap {
     #[inline]
     fn deserialize<D: ::serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        BTreeMap::deserialize(deserializer).map(|map| Self { map })
+        BTreeMap::deserialize(deserializer).map(Self::from_map)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample() -> ObjectMap {
+        ObjectMap::from([
+            ("a".into(), Value::from(1)),
+            ("b.c".into(), Value::from(2)),
+            ("d".into(), Value::from(3)),
+            ("e.f".into(), Value::from(4)),
+        ])
+    }
+
+    #[test]
+    fn from_array_matches_collect_with_duplicate_keys() {
+        let entries = || {
+            [
+                ("b".into(), Value::from(1)),
+                ("a".into(), Value::from(2)),
+                ("b".into(), Value::from(3)),
+            ]
+        };
+
+        let map = ObjectMap::from(entries());
+
+        assert_eq!(map, entries().into_iter().collect::<ObjectMap>());
+        assert_eq!(map.get("b"), Some(&Value::from(3)));
+    }
+
+    #[test]
+    fn extract_if_removes_matching_entries_in_key_order() {
+        let mut map = sample();
+
+        let extracted: Vec<_> = map.extract_if(|key, _| key.contains('.')).collect();
+
+        assert_eq!(
+            extracted,
+            vec![
+                ("b.c".into(), Value::from(2)),
+                ("e.f".into(), Value::from(4))
+            ]
+        );
+        assert_eq!(
+            map,
+            ObjectMap::from([("a".into(), Value::from(1)), ("d".into(), Value::from(3))])
+        );
+    }
+
+    #[test]
+    fn extract_if_keeps_unvisited_entries_when_dropped_early() {
+        let mut map = sample();
+
+        let first = map.extract_if(|key, _| key.contains('.')).next();
+
+        assert_eq!(first, Some(("b.c".into(), Value::from(2))));
+        assert_eq!(map.len(), 3);
+        assert!(map.contains_key("e.f"));
+    }
+
+    #[test]
+    fn extract_if_predicate_can_mutate_kept_values() {
+        let mut map = sample();
+
+        let extracted: Vec<_> = map
+            .extract_if(|_, value| {
+                *value = Value::from(value.as_integer().unwrap() * 10);
+                false
+            })
+            .collect();
+
+        assert_eq!(extracted, vec![]);
+        assert_eq!(map.get("d"), Some(&Value::from(30)));
     }
 }

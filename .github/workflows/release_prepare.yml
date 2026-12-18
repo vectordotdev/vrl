@@ -12,10 +12,6 @@ on:
         required: true
         default: minor
         type: string
-      issue:
-        description: Release issue URL to link in the PR (optional)
-        required: false
-        type: string
 
 permissions:
   contents: read
@@ -25,7 +21,13 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  repo-gate:
+    uses: ./.github/workflows/ci-repo-gate.yml
+    with:
+      upstream-only: true
+
   generate:
+    needs: repo-gate
     name: Generate release files
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -57,9 +59,7 @@ jobs:
           echo "version=${version}" >> "$GITHUB_OUTPUT"
 
       - name: Write release PR body
-        env:
-          ISSUE: ${{ inputs.issue }}
-        run: cargo run -q -p release -- pr-body --issue "$ISSUE" > "$RUNNER_TEMP/release-pr-body.md"
+        run: cargo run -q -p release -- pr-body > "$RUNNER_TEMP/release-pr-body.md"
 
       - name: Package prepared changes
         env:
@@ -120,7 +120,7 @@ jobs:
 
       - name: Create Vector bot token
         id: app-token
-        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           client-id: ${{ secrets.GH_APP_VECTORDOTDEV_BOT_CLIENT_ID }}
           private-key: ${{ secrets.GH_APP_VECTORDOTDEV_BOT_APP_PRIVATE_KEY }}
