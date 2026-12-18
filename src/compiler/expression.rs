@@ -334,6 +334,29 @@ impl Expression for Expr {
             Break(v) => v.type_info(state),
         }
     }
+
+    fn apply_type_info(&self, state: &mut TypeState) -> TypeDef {
+        use Expr::{
+            Abort, Assignment, Break, Container, FunctionCall, IfStatement, Literal, Noop, Op,
+            Query, Return, Unary, Variable,
+        };
+
+        match self {
+            Literal(v) => v.apply_type_info(state),
+            Container(v) => v.apply_type_info(state),
+            IfStatement(v) => v.apply_type_info(state),
+            Op(v) => v.apply_type_info(state),
+            Assignment(v) => v.apply_type_info(state),
+            Query(v) => v.apply_type_info(state),
+            FunctionCall(v) => v.apply_type_info(state),
+            Variable(v) => v.apply_type_info(state),
+            Noop(v) => v.apply_type_info(state),
+            Unary(v) => v.apply_type_info(state),
+            Abort(v) => v.apply_type_info(state),
+            Return(v) => v.apply_type_info(state),
+            Break(v) => v.apply_type_info(state),
+        }
+    }
 }
 
 impl fmt::Display for Expr {
