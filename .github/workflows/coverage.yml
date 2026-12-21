@@ -59,6 +59,8 @@ jobs:
         run: echo "${{ github.workspace }}/scripts/npm-tools/node_modules/.bin" >> $GITHUB_PATH
 
       - uses: ./.github/actions/dd-token
+        with:
+          org-uuid: ${{ secrets.DATADOG_ORG_UUID }}
 
       - name: "Upload coverage to Datadog"
         env:
