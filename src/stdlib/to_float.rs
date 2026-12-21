@@ -46,7 +46,10 @@ impl Function for ToFloat {
     }
 
     fn internal_failure_reasons(&self) -> &'static [&'static str] {
-        &["`value` is not a supported float representation."]
+        &[
+            "`value` is not a supported float representation.",
+            "`value` is a timestamp that cannot be represented in nanoseconds. Result is too large or too small for a 64 bit integer.",
+        ]
     }
 
     fn return_kind(&self) -> u16 {
@@ -82,7 +85,7 @@ impl Function for ToFloat {
             },
             example! {
                 title: "Coerce to a float (timestamp)",
-                source: "to_float(t'2020-12-30T22:20:53.824727Z')",
+                source: "to_float!(t'2020-12-30T22:20:53.824727Z')",
                 result: Ok("1609366853.824727"),
             },
             example! {
@@ -170,6 +173,7 @@ impl FunctionExpression for ToFloatFn {
 
         TypeDef::float().maybe_fallible(
             td.contains_bytes()
+                || td.contains_timestamp()
                 || td.contains_array()
                 || td.contains_object()
                 || td.contains_regex(),
@@ -202,7 +206,13 @@ mod tests {
              args: func_args![value: Utc.with_ymd_and_hms(2014, 7, 8, 9, 10, 11).unwrap().with_nanosecond(12_000_000).unwrap()],
 
              want: Ok(1_404_810_611.012),
-             tdef: TypeDef::float().infallible(),
+             tdef: TypeDef::float().fallible(),
+        }
+
+        timestamp_out_of_range {
+             args: func_args![value: Utc.with_ymd_and_hms(0, 1, 1, 0, 0, 0).unwrap()],
+             want: Err("can't convert out of range timestamp"),
+             tdef: TypeDef::float().fallible(),
         }
     ];
 }
