@@ -51,7 +51,7 @@ impl Function for UuidV7 {
 
     fn internal_failure_reasons(&self) -> &'static [&'static str] {
         &[
-            "`timestamp` cannot be represented in nanoseconds. Result is too large or too small for a 64 bit integer.",
+            "`timestamp` cannot be represented in nanoseconds. The value is too large or too small for a 64-bit integer.",
         ]
     }
 

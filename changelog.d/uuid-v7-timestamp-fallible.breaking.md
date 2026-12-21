@@ -2,15 +2,16 @@
 
 ## Summary
 
-`uuid_v7` is now marked fallible by the compiler when a `timestamp` argument is passed.
-The call already failed at runtime for timestamps outside the range representable as
-64-bit nanoseconds (before 1678 or after 2262), but the compiler rejected error handling
-on such a call as unnecessary. Programs that pass a `timestamp` to `uuid_v7` no longer
-compile until the error is handled. `uuid_v7()` without an argument is unaffected.
+The compiler now treats `uuid_v7` as fallible when you pass a `timestamp` argument.
+The call already failed at runtime for timestamps that 64-bit nanoseconds can't
+represent (roughly before September 1677 or after April 2262). However, the compiler
+rejected error handling on these calls as unnecessary. Programs that pass a `timestamp`
+to `uuid_v7` don't compile until they handle the error. Calls to `uuid_v7()` without
+an argument are unaffected.
 
 ## Migration
 
-Handle the error with `!` or with error coalescing.
+Handle the error with `!`, which aborts the program on failure, or with error coalescing (`??`), which falls back to another value. The coalescing example below falls back to a UUID based on the current time.
 
 #### Old
 
