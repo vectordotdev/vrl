@@ -22,8 +22,9 @@ use crate::compiler::parser::{Ident, Node};
 use crate::compiler::{Function, codes};
 use crate::diagnostic::{Diagnostic, DiagnosticList, Label, Note, Severity};
 use crate::parser::ast::{
-    Array, Assignment, AssignmentOp, AssignmentTarget, Block, Container, Expr, FunctionCall,
-    IfStatement, Object, Predicate, QueryTarget, Return, RootExpr, Unary,
+    Array, Assignment, AssignmentOp, AssignmentTarget, Block, Container, Expr, ForPattern,
+    ForStatement, FunctionCall, IfStatement, Object, Predicate, QueryTarget, Return, RootExpr,
+    Unary,
 };
 use crate::parser::template_string::StringSegment;
 use crate::parser::{Literal, Program, Span};
@@ -208,6 +209,7 @@ impl AstVisitor<'_> {
                     self.visit_if_statement(if_statement, state);
                 });
             }
+            Expr::For(for_statement) => self.visit_for_statement(for_statement, state),
             Expr::Op(op) => {
                 self.visit_node(&op.0, state);
                 scoped_visit(state, |state| {
@@ -239,7 +241,7 @@ impl AstVisitor<'_> {
             Expr::Variable(variable) => {
                 state.mark_identifier_used(&variable.node);
             }
-            Expr::Abort(_) | Expr::Break(_) => {}
+            Expr::Abort(_) | Expr::Break(_) | Expr::Continue(_) => {}
             Expr::Return(r#return) => self.visit_return(r#return, state),
         }
     }
@@ -303,6 +305,38 @@ impl AstVisitor<'_> {
             scoped_visit(state, |state| {
                 self.visit_block(else_block, state);
             });
+        }
+    }
+
+    fn visit_for_statement(&self, statement: &ForStatement, state: &mut VisitorState) {
+        scoped_visit(state, |state| self.visit_node(&statement.iterable, state));
+
+        let bindings: &[&Node<Ident>] = match &statement.pattern {
+            ForPattern::Single(value) => &[value],
+            ForPattern::KeyValue(key, value) => &[key, value],
+        };
+        let saved = bindings
+            .iter()
+            .map(|binding| {
+                let outer = state.ident_to_state.remove(binding.inner());
+                state.mark_identifier_pending_usage(binding.inner(), &binding.span());
+                (binding, outer)
+            })
+            .collect::<Vec<_>>();
+
+        scoped_visit(state, |state| self.visit_block(&statement.block, state));
+
+        for (binding, outer) in saved {
+            let ident = binding.inner();
+            if let Some(inner) = state.ident_to_state.remove(ident)
+                && inner.pending_usage
+                && !inner.used_in_closure
+            {
+                state.append_diagnostic(format!("unused variable `{ident}`"), &inner.span);
+            }
+            if let Some(outer) = outer {
+                state.ident_to_state.insert(ident.clone(), outer);
+            }
         }
     }
 
@@ -540,6 +574,23 @@ mod test {
             x = "bar"
         "#};
         unused_test(source, &["unused variable `x`".to_string()]);
+    }
+
+    #[test]
+    fn loop_binding_does_not_mark_shadowed_outer_variable_used() {
+        let source = indoc! {"
+            x = 0
+            for x in [1] { .x = x }
+            for unused in [2] { null }
+            null
+        "};
+        unused_test(
+            source,
+            &[
+                "unused variable `unused`".to_owned(),
+                "unused variable `x`".to_owned(),
+            ],
+        );
     }
 
     #[test]

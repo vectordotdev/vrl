@@ -16,6 +16,7 @@ pub struct Op {
     pub(crate) lhs: Box<Expr>,
     pub(crate) rhs: Box<Expr>,
     pub(crate) opcode: ast::Opcode,
+    pub(crate) check_wrapped_return: bool,
 }
 
 fn is_number(value: &Value) -> bool {
@@ -118,6 +119,7 @@ impl Op {
             lhs: Box::new(lhs),
             rhs: Box::new(rhs),
             opcode,
+            check_wrapped_return: false,
         })
     }
 }
@@ -227,9 +229,17 @@ impl Expression for Op {
             }
 
             Or => {
+                let check_rhs = |rhs: TypeDef| {
+                    if self.check_wrapped_return && !rhs.returns().is_never() {
+                        // The runtime wraps a return from an evaluated RHS as an error.
+                        rhs.fallible().with_returns(K::never())
+                    } else {
+                        rhs
+                    }
+                };
                 if lhs_def.is_null() || lhs_value == Some(Value::Boolean(false)) {
                     // lhs is always "false"
-                    self.rhs.apply_type_info(&mut state)
+                    check_rhs(self.rhs.apply_type_info(&mut state))
                 } else if !(lhs_def.contains_null() || lhs_def.contains_boolean())
                     || lhs_value == Some(Value::Boolean(true))
                 {
@@ -242,7 +252,7 @@ impl Expression for Op {
                     // we will be returning the rhs and only the rhs type_def will then be relevant.
                     lhs_def.remove_null();
 
-                    lhs_def.union(maybe_rhs(&mut state))
+                    lhs_def.union(check_rhs(maybe_rhs(&mut state)))
                 }
             }
 
@@ -538,6 +548,7 @@ mod tests {
             lhs: Box::new(lhs.into()),
             rhs: Box::new(rhs.into()),
             opcode,
+            check_wrapped_return: false,
         }
     }
 
@@ -686,6 +697,7 @@ mod tests {
                 lhs: Box::new(Literal::from(true).into()),
                 rhs: Box::new(Literal::from(NotNan::new(1.0).unwrap()).into()),
                 opcode: Div,
+                check_wrapped_return: false,
             },
             want: TypeDef::float().fallible(),
         }
@@ -701,6 +713,7 @@ mod tests {
                     lhs: Box::new(Literal::from(1).into()),
                     rhs: Box::new(Variable::new(Span::default(), Ident::new("foo"), &state.local).unwrap().into()),
                     opcode: Div,
+                    check_wrapped_return: false,
                 }
             },
             want: TypeDef::float().fallible(),
@@ -867,9 +880,11 @@ mod tests {
                     lhs: Box::new(Literal::from("foo").into()),
                     rhs: Box::new(Literal::from(1).into()),
                     opcode: Div,
+                    check_wrapped_return: false,
                 }.into()),
                 rhs: Box::new(Literal::from(true).into()),
                 opcode: Err,
+                check_wrapped_return: false,
             },
             want: TypeDef::float().or_boolean(),
         }
@@ -880,13 +895,16 @@ mod tests {
                     lhs: Box::new(Literal::from("foo").into()),
                     rhs: Box::new(Literal::from(NotNan::new(0.0).unwrap()).into()),
                     opcode: Div,
+                    check_wrapped_return: false,
                 }.into()),
                 rhs: Box::new(Op {
                     lhs: Box::new(Literal::from(true).into()),
                     rhs: Box::new(Literal::from(NotNan::new(0.0).unwrap()).into()),
                     opcode: Div,
+                    check_wrapped_return: false,
                 }.into()),
                 opcode: Err,
+                check_wrapped_return: false,
             },
             want: TypeDef::float().fallible(),
         }
@@ -897,17 +915,21 @@ mod tests {
                     lhs: Box::new(Literal::from("foo").into()),
                     rhs: Box::new(Literal::from(1).into()),
                     opcode: Div,
+                    check_wrapped_return: false,
                 }.into()),
                 rhs: Box::new(Op {
                     lhs: Box::new(Op {
                         lhs: Box::new(Literal::from(true).into()),
                         rhs: Box::new(Literal::from(1).into()),
                         opcode: Div,
+                        check_wrapped_return: false,
                     }.into()),
                     rhs: Box::new(Literal::from("foo").into()),
                     opcode: Err,
+                    check_wrapped_return: false,
                 }.into()),
                 opcode: Err,
+                check_wrapped_return: false,
             },
             want: TypeDef::float().or_bytes(),
         }
@@ -922,6 +944,7 @@ mod tests {
                     }.into()),
                 rhs: Box::new(Literal::from("another string").into()),
                 opcode: Or,
+                check_wrapped_return: false,
             },
             want: TypeDef::bytes(),
         }
@@ -936,6 +959,7 @@ mod tests {
                 }.into()),
                 rhs: Box::new(Literal::from("another string").into()),
                 opcode: Or,
+                check_wrapped_return: false,
             },
             want: TypeDef::bytes().or_integer(),
         }

@@ -1,0 +1,10 @@
+# result: ~
+# error[E103]
+
+x = 1
+if .a == 1 {
+  for _ in [] { null }
+  x = "s"
+  abort
+}
+.y = x + 1

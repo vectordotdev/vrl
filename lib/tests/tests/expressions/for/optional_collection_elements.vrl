@@ -1,0 +1,9 @@
+# result: {"last": 3}
+
+rows = if true { [[1, 2]] } else { [] }
+for row in rows {
+  for item in row {
+    .last = item + 1
+  }
+}
+.

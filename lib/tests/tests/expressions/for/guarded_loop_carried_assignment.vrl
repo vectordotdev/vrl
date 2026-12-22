@@ -1,0 +1,10 @@
+# result: {"a": 2}
+
+previous = null
+for next in [{"a": 1}, {"a": 2}] {
+  if previous != null {
+    previous.a = 0
+  }
+  previous = next
+}
+previous

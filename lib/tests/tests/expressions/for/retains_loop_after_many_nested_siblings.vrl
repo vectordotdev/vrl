@@ -1,0 +1,53 @@
+# result: {"count": 2, "name": "ran"}
+
+x = "before"
+for _ in [1] {
+  _a0 = 0; for _ in [1] { _a0 = 1 }
+  _a1 = 0; for _ in [1] { _a1 = 1 }
+  _a2 = 0; for _ in [1] { _a2 = 1 }
+  _a3 = 0; for _ in [1] { _a3 = 1 }
+  _a4 = 0; for _ in [1] { _a4 = 1 }
+  _a5 = 0; for _ in [1] { _a5 = 1 }
+  _a6 = 0; for _ in [1] { _a6 = 1 }
+  _a7 = 0; for _ in [1] { _a7 = 1 }
+  _a8 = 0; for _ in [1] { _a8 = 1 }
+  _a9 = 0; for _ in [1] { _a9 = 1 }
+  _a10 = 0; for _ in [1] { _a10 = 1 }
+  _a11 = 0; for _ in [1] { _a11 = 1 }
+  _a12 = 0; for _ in [1] { _a12 = 1 }
+  _a13 = 0; for _ in [1] { _a13 = 1 }
+  _a14 = 0; for _ in [1] { _a14 = 1 }
+  _a15 = 0; for _ in [1] { _a15 = 1 }
+  _a16 = 0; for _ in [1] { _a16 = 1 }
+  _a17 = 0; for _ in [1] { _a17 = 1 }
+  _a18 = 0; for _ in [1] { _a18 = 1 }
+  _a19 = 0; for _ in [1] { _a19 = 1 }
+  _a20 = 0; for _ in [1] { _a20 = 1 }
+  _a21 = 0; for _ in [1] { _a21 = 1 }
+  _a22 = 0; for _ in [1] { _a22 = 1 }
+  _a23 = 0; for _ in [1] { _a23 = 1 }
+  _a24 = 0; for _ in [1] { _a24 = 1 }
+  _a25 = 0; for _ in [1] { _a25 = 1 }
+  _a26 = 0; for _ in [1] { _a26 = 1 }
+  _a27 = 0; for _ in [1] { _a27 = 1 }
+  _a28 = 0; for _ in [1] { _a28 = 1 }
+  _a29 = 0; for _ in [1] { _a29 = 1 }
+  _a30 = 0; for _ in [1] { _a30 = 1 }
+  _a31 = 0; for _ in [1] { _a31 = 1 }
+  _a32 = 0; for _ in [1] { _a32 = 1 }
+  _a33 = 0; for _ in [1] { _a33 = 1 }
+  _a34 = 0; for _ in [1] { _a34 = 1 }
+  _a35 = 0; for _ in [1] { _a35 = 1 }
+  _a36 = 0; for _ in [1] { _a36 = 1 }
+  _a37 = 0; for _ in [1] { _a37 = 1 }
+  _a38 = 0; for _ in [1] { _a38 = 1 }
+  _a39 = 0; for _ in [1] { _a39 = 1 }
+  _a40 = 0; for _ in [1] { _a40 = 1 }
+  _a41 = 0; for _ in [1] { _a41 = 1 }
+  count = 0
+  for _ in [1, 2] { count = count + 1 }
+  .count = count
+  x = "ran"
+}
+.name = snakecase(x)
+.

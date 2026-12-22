@@ -1,0 +1,6 @@
+# result: {"x": 7}
+
+for _ in [1] {
+  .x = (false || { return 4 }) ?? 7
+}
+.

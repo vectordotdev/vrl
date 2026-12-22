@@ -1,6 +1,6 @@
 use crate::path::OwnedTargetPath;
 
-use super::state::{TypeInfo, TypeState};
+use super::state::{ExternalEnv, TypeInfo, TypeState};
 use super::{Context, Expression, Resolved, expression::Block};
 
 #[derive(Debug, Clone)]
@@ -9,6 +9,7 @@ pub struct Program {
     pub(crate) initial_state: TypeState,
     pub(crate) expressions: Block,
     pub(crate) info: ProgramInfo,
+    pub(crate) loop_returns: Option<ExternalEnv>,
 }
 
 impl Program {
@@ -21,7 +22,11 @@ impl Program {
     /// Retrieves the state of the type system after the program runs.
     #[must_use]
     pub fn final_type_info(&self) -> TypeInfo {
-        self.expressions.type_info(&self.initial_state)
+        let mut info = self.expressions.type_info(&self.initial_state);
+        if let Some(returns) = &self.loop_returns {
+            info.state.external = info.state.external.merge(returns.clone());
+        }
+        info
     }
 
     /// Get detailed information about the program, as collected by the VRL
