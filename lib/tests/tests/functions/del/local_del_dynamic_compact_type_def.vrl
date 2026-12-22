@@ -1,0 +1,6 @@
+# result: {"undefined": true}
+
+x = {"a": {"b": "c"}}
+flag = .flag == true
+del(x.a.b, flag)
+type_def(x.a.b)

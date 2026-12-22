@@ -1,0 +1,5 @@
+# result: {"undefined": true}
+
+x = {"a": {"b": "c"}}
+del(x.a.b, true)
+type_def(x.a)
