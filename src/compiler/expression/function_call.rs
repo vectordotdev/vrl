@@ -607,6 +607,20 @@ impl<'a> Builder<'a> {
     }
 }
 
+// Only functions with element-kind constraints resolve arguments in parameter
+// order. Keep source order (and avoid an index allocation) for all other calls.
+fn argument_order(parameters: &[ArgumentParameter]) -> impl Iterator<Item = usize> {
+    let mut sorted = Vec::new();
+    if parameters
+        .iter()
+        .any(|p| p.parameter.has_element_kind_constraint())
+    {
+        sorted.extend(0..parameters.len());
+        sorted.sort_by_key(|&i| parameters[i].index);
+    }
+    (0..parameters.len()).map(move |i| sorted.get(i).copied().unwrap_or(i))
+}
+
 fn apply_arguments_for_type_check(
     arguments: &[Node<FunctionArgument>],
     parameters: &[ArgumentParameter],
@@ -614,28 +628,27 @@ fn apply_arguments_for_type_check(
 ) -> Vec<AppliedArgument> {
     debug_assert_eq!(arguments.len(), parameters.len());
 
-    let mut indices = (0..arguments.len()).collect::<Vec<_>>();
-    // Functions with element-kind constraints resolve arguments in parameter order. Other
-    // functions do not yet share a runtime ordering contract, so preserve the compiler's prior
-    // source-order behavior for them.
-    if parameters
+    // Only a later constrained parameter can observe earlier side effects.
+    let mut remaining = parameters
         .iter()
-        .any(|parameter| parameter.parameter.has_element_kind_constraint())
-    {
-        indices.sort_by_key(|&index| parameters[index].index);
-    }
-
+        .filter(|p| p.parameter.has_element_kind_constraint())
+        .count();
     let mut applied_arguments = (0..arguments.len()).map(|_| None).collect::<Vec<_>>();
     let mut preceded_by_side_effects = false;
-    for index in indices {
-        let state_before_argument = state.clone();
+    for index in argument_order(parameters) {
+        // Count arguments, not distinct parameter indices. Multiple arguments
+        // can refer to the same parameter in a single call.
+        if remaining != 0 && parameters[index].parameter.has_element_kind_constraint() {
+            remaining -= 1;
+        }
+        let track = !preceded_by_side_effects && remaining != 0;
+        let before = track.then(|| state.clone());
         let type_def = arguments[index].inner().expr().apply_type_info(state);
-        let has_side_effects = *state != state_before_argument;
         applied_arguments[index] = Some(AppliedArgument {
             type_def,
             preceded_by_side_effects,
         });
-        preceded_by_side_effects |= has_side_effects;
+        preceded_by_side_effects |= before.is_some_and(|before| *state != before);
     }
 
     applied_arguments
@@ -649,16 +662,19 @@ fn apply_argument_type_info(
     parameters: &[ArgumentParameter],
     state: &mut TypeState,
 ) -> bool {
-    apply_arguments_for_type_check(arguments, parameters, state)
-        .into_iter()
-        .zip(parameters)
-        .any(|(argument, parameter)| {
-            parameter
+    debug_assert_eq!(arguments.len(), parameters.len());
+    let mut may_fail = false;
+    for i in argument_order(parameters) {
+        // Later arguments still update state after a type mismatch.
+        let ty = arguments[i].inner().expr().apply_type_info(state);
+        may_fail = may_fail
+            || parameters[i]
                 .parameter
                 .kind()
-                .is_superset(argument.type_def.kind())
-                .is_err()
-        })
+                .is_superset(ty.kind())
+                .is_err();
+    }
+    may_fail
 }
 
 #[derive(Clone)]
@@ -1455,6 +1471,49 @@ mod tests {
         }
     }
 
+    #[derive(Debug)]
+    struct TwoConstrainedFn;
+
+    impl Function for TwoConstrainedFn {
+        fn identifier(&self) -> &'static str {
+            "two_constrained"
+        }
+
+        fn description(&self) -> &'static str {
+            "Test function with two constrained array parameters"
+        }
+
+        fn category(&self) -> &'static str {
+            Category::Debug.as_ref()
+        }
+
+        fn return_kind(&self) -> u16 {
+            kind::NULL
+        }
+
+        fn examples(&self) -> &'static [crate::compiler::function::Example] {
+            &[]
+        }
+
+        fn parameters(&self) -> &'static [Parameter] {
+            const PARAMETERS: &[Parameter] = &[
+                Parameter::required("first", kind::ARRAY, "first").with_element_kind(kind::BYTES),
+                Parameter::required("second", kind::ARRAY, "second").with_element_kind(kind::BYTES),
+            ];
+
+            PARAMETERS
+        }
+
+        fn compile(
+            &self,
+            _state: &TypeState,
+            _ctx: &mut FunctionCompileContext,
+            _arguments: ArgumentList,
+        ) -> crate::compiler::function::Compiled {
+            Ok(Fn.into())
+        }
+    }
+
     fn create_node<T>(inner: T) -> Node<T> {
         Node::new(Span::new(0, 0), inner)
     }
@@ -1506,6 +1565,60 @@ mod tests {
         assert_eq!(
             diagnostics.errors()[0].code,
             codes::ExprCode::InvalidArgumentKind as usize
+        );
+    }
+
+    #[test]
+    fn repeated_keyword_arguments_preserve_evaluation_order() {
+        let result = crate::compiler::compile(
+            r#"items = ["x"]; .out = join!(value: { items = [1]; ["x"] }, value: items)"#,
+            &stdlib::all(),
+        );
+        assert!(
+            result.is_ok(),
+            "a repeated keyword can follow an earlier write"
+        );
+    }
+
+    #[test]
+    fn earlier_parameter_can_change_a_constrained_argument() {
+        let result = crate::compiler::compile(
+            r#"items = ["x"]; contains_all(substrings: items, value: { items = [1]; "x" }) ?? false"#,
+            &stdlib::all(),
+        );
+        assert!(result.is_ok(), "an earlier write requires a runtime check");
+    }
+
+    #[test]
+    fn earlier_constrained_parameter_side_effect_defers_later_constrained_parameter() {
+        let result = crate::compiler::compile(
+            r#"items = ["x"]; two_constrained(second: items, first: { items = [1]; ["a"] }) ?? null"#,
+            &[Box::new(TwoConstrainedFn) as _],
+        );
+        assert!(
+            result.is_ok(),
+            "side effects in an earlier constrained parameter must still be tracked for later constrained parameters"
+        );
+    }
+
+    #[test]
+    fn later_argument_updates_state_after_type_mismatch() {
+        let compiled = crate::compiler::compile(
+            r#"x = 0; .out = slice(.dynamic, { x = "ok"; 0 }) ?? ""; .res = upcase(x)"#,
+            &stdlib::all(),
+        )
+        .expect("later arguments must still update type state after an earlier type mismatch");
+        assert_eq!(
+            compiled
+                .program
+                .final_type_info()
+                .state
+                .local
+                .variable(&Ident::new("x"))
+                .expect("x is defined")
+                .type_def
+                .kind(),
+            &Kind::bytes()
         );
     }
 
