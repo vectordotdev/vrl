@@ -57,7 +57,7 @@ macro_rules! decrypt_stream {
     ($algorithm:ty, $plaintext:expr_2021, $key:expr_2021, $iv:expr_2021) => {{
         <$algorithm as AeadKeyInit>::new(&AeadKey::<$algorithm>::from(get_key_bytes($key)?))
             .decrypt(&AeadNonce::<$algorithm>::from(get_iv_bytes($iv)?), $plaintext.as_ref())
-            .expect("key/iv sizes were already checked")
+            .map_err(|_| "Invalid input")?
     }};
 }
 
@@ -102,7 +102,7 @@ fn decrypt(ciphertext: Value, algorithm: &str, key: Value, iv: Value) -> Resolve
         "XCHACHA20-POLY1305" => decrypt_stream!(XChaCha20Poly1305, ciphertext, key, iv),
         "XSALSA20-POLY1305" => <XSalsa20Poly1305 as SecretBoxKeyInit>::new(&SecretBoxArray::from(get_key_bytes(key)?))
             .decrypt(&SecretBoxArray::from(get_iv_bytes(iv)?), ciphertext.as_ref())
-            .expect("key/iv sizes were already checked"),
+            .map_err(|_| "Invalid input")?,
         other => return Err(format!("Invalid algorithm: {other}").into()),
     };
 
@@ -167,6 +167,7 @@ impl Function for Decrypt {
             "`algorithm` is not a supported algorithm.",
             "`key` length does not match the key size required for the algorithm specified.",
             "`iv` length does not match the `iv` size required for the algorithm specified.",
+            "`ciphertext` fails validation during decryption.",
         ]
     }
 
@@ -429,9 +430,21 @@ mod tests {
             tdef: TypeDef::bytes().fallible(),
         }
 
+        aes_128_siv_wrong_key {
+            args: func_args![ciphertext: value!(b"iMy\xb15\x16\x9dK\x97!\x9d1\x0fq\xe2\x9a\xb2\x15\xb2\xd2\xd0@\x19\xfa(\xffoZ\x17\xac\xe5U\xce\xd4\x81t"), algorithm: "AES-128-SIV", key: "32_bytes_yyyyyyyyyyyyyyyyyyyyyyy", iv: "16_bytes_xxxxxxx"],
+            want: Err("Invalid input"),
+            tdef: TypeDef::bytes().fallible(),
+        }
+
         aes_256_siv {
             args: func_args![ciphertext: value!(b"[\x9b>c\x8c\xb9\xf8\xa4\xb9\xf8\x15\xb0\xf9g \xbf\x84{\x16\xfa\xef\xcd4',O/0\xf6\xcdx\x0b\"A\xb95"), algorithm: "AES-256-SIV", key: "64_bytes_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx", iv: "16_bytes_xxxxxxx"],
             want: Ok(value!("morethan1blockofdata")),
+            tdef: TypeDef::bytes().fallible(),
+        }
+
+        aes_256_siv_wrong_key {
+            args: func_args![ciphertext: value!(b"[\x9b>c\x8c\xb9\xf8\xa4\xb9\xf8\x15\xb0\xf9g \xbf\x84{\x16\xfa\xef\xcd4',O/0\xf6\xcdx\x0b\"A\xb95"), algorithm: "AES-256-SIV", key: "64_bytes_yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy", iv: "16_bytes_xxxxxxx"],
+            want: Err("Invalid input"),
             tdef: TypeDef::bytes().fallible(),
         }
 
@@ -441,15 +454,33 @@ mod tests {
             tdef: TypeDef::bytes().fallible(),
         }
 
+        chacha20_poly1305_wrong_key {
+            args: func_args![ciphertext: value!(b"\x14m\xe3\xc9\xbc!\xafu\xe31\xb9\x17\x8f\x9bOo0}n\xf4{$\x95\x0f\xa0\x820\xb7R\xe3.{\xd7?\x96\x10"), algorithm: "CHACHA20-POLY1305", key: "32_bytes_yyyyyyyyyyyyyyyyyyyyyyy", iv: "12_bytes_xxx"],
+            want: Err("Invalid input"),
+            tdef: TypeDef::bytes().fallible(),
+        }
+
         xchacha20_poly1305 {
             args: func_args![ciphertext: value!(b"\x84\xd0S<\\\x88\x019a\xd3\xa17\xdf\xc0\xe0\xd3h\xbcn-\x98\x85@\x19\x08\xc5ki\x18\x10\xdd!T#\x91\xcf"), algorithm: "XCHACHA20-POLY1305", key: "32_bytes_xxxxxxxxxxxxxxxxxxxxxxx", iv: "24_bytes_xxxxxxxxxxxxxxx"],
             want: Ok(value!("morethan1blockofdata")),
             tdef: TypeDef::bytes().fallible(),
         }
 
+        xchacha20_poly1305_wrong_key {
+            args: func_args![ciphertext: value!(b"\x84\xd0S<\\\x88\x019a\xd3\xa17\xdf\xc0\xe0\xd3h\xbcn-\x98\x85@\x19\x08\xc5ki\x18\x10\xdd!T#\x91\xcf"), algorithm: "XCHACHA20-POLY1305", key: "32_bytes_yyyyyyyyyyyyyyyyyyyyyyy", iv: "24_bytes_xxxxxxxxxxxxxxx"],
+            want: Err("Invalid input"),
+            tdef: TypeDef::bytes().fallible(),
+        }
+
         xsalsa20_poly1305 {
             args: func_args![ciphertext: value!(b"(\xc8\xb8\x88\x1d\xc0\xc0F\xa5\xc7n\xc8\x05B\t\xceiR\x8f\xaf\xc7\xa8\xeb.\x95(\x14\xe8C\x80[w\x85\xf3\x8dn"), algorithm: "XSALSA20-POLY1305", key: "32_bytes_xxxxxxxxxxxxxxxxxxxxxxx", iv: "24_bytes_xxxxxxxxxxxxxxx"],
             want: Ok(value!("morethan1blockofdata")),
+            tdef: TypeDef::bytes().fallible(),
+        }
+
+        xsalsa20_poly1305_wrong_key {
+            args: func_args![ciphertext: value!(b"(\xc8\xb8\x88\x1d\xc0\xc0F\xa5\xc7n\xc8\x05B\t\xceiR\x8f\xaf\xc7\xa8\xeb.\x95(\x14\xe8C\x80[w\x85\xf3\x8dn"), algorithm: "XSALSA20-POLY1305", key: "32_bytes_yyyyyyyyyyyyyyyyyyyyyyy", iv: "24_bytes_xxxxxxxxxxxxxxx"],
+            want: Err("Invalid input"),
             tdef: TypeDef::bytes().fallible(),
         }
     ];
