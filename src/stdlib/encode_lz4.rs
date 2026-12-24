@@ -1,6 +1,5 @@
 use crate::compiler::prelude::*;
-use lz4_flex::block::{compress, compress_prepend_size};
-use nom::AsBytes;
+use lz4rip::block::{Profile, get_maximum_output_size};
 
 static DEFAULT_PREPEND_SIZE: Value = Value::Boolean(true);
 
@@ -16,11 +15,19 @@ const PARAMETERS: &[Parameter] = &[
 
 fn encode_lz4(value: Value, prepend_size: bool) -> Resolved {
     let value = value.try_bytes()?;
+    // One buffer for the prefix and the block, so that a large value is never held compressed twice.
+    let start = if prepend_size { size_of::<u32>() } else { 0 };
+    let mut encoded = vec![0; start + get_maximum_output_size(value.len())];
     if prepend_size {
-        let encoded = compress_prepend_size(value.as_bytes());
-        return Ok(Value::Bytes(encoded.into()));
+        let size = u32::try_from(value.len()).map_err(|_| "value is too large for a u32 size")?;
+        encoded[..start].copy_from_slice(&size.to_le_bytes());
     }
-    let encoded = compress(value.as_bytes());
+    // `Standard` writes about as many bytes as `lz4_flex` did. `Fast` takes less time but writes more.
+    let len = Profile::Standard
+        .compress_into(&value, &mut encoded[start..])
+        .map_err(|e| format!("unable to encode value with lz4: {e}"))?;
+    encoded.truncate(start + len);
+    encoded.shrink_to_fit();
     Ok(Value::Bytes(encoded.into()))
 }
 
@@ -119,6 +126,12 @@ mod test {
         success {
             args: func_args![value: value!("The quick brown fox jumps over 13 lazy dogs."), prepend_size: value!(true)],
             want: Ok(value!(decode_base64("LAAAAPAdVGhlIHF1aWNrIGJyb3duIGZveCBqdW1wcyBvdmVyIDEzIGxhenkgZG9ncy4=").as_bytes())),
+            tdef: TypeDef::bytes().fallible(),
+        }
+
+        success_without_size {
+            args: func_args![value: value!("The quick brown fox jumps over 13 lazy dogs."), prepend_size: value!(false)],
+            want: Ok(value!(decode_base64("8B1UaGUgcXVpY2sgYnJvd24gZm94IGp1bXBzIG92ZXIgMTMgbGF6eSBkb2dzLg==").as_bytes())),
             tdef: TypeDef::bytes().fallible(),
         }
     ];
