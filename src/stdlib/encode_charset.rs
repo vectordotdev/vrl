@@ -74,7 +74,7 @@ impl Function for EncodeCharset {
         let value = arguments.required("value");
         let to_charset = arguments.required("to_charset");
 
-        Ok(DecodeCharsetFn { value, to_charset }.as_expr())
+        Ok(DecodeCharsetFn { value, to_charset }.into())
     }
 }
 

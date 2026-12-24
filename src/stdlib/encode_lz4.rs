@@ -72,7 +72,7 @@ impl Function for EncodeLz4 {
             value,
             prepend_size,
         }
-        .as_expr())
+        .into())
     }
 
     fn parameters(&self) -> &'static [Parameter] {

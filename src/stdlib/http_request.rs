@@ -12,7 +12,7 @@ use crate::compiler::prelude::*;
 mod non_wasm {
     use super::{
         Context, Expression, ExpressionError, ExpressionExt, FunctionExpression, Resolved, TypeDef,
-        TypeState, Value, VrlValueConvert,
+        TypeState, Value,
     };
     use crate::value::value::ObjectMap;
     use reqwest_middleware::{
@@ -518,7 +518,7 @@ impl Function for HttpRequest {
             client_or_proxies,
             redact_headers,
         }
-        .as_expr())
+        .into())
     }
 
     #[cfg(target_arch = "wasm32")]
@@ -533,7 +533,7 @@ impl Function for HttpRequest {
                 ctx.span(),
                 TypeDef::bytes().fallible(),
             )
-            .as_expr(),
+            .into(),
         )
     }
 }
@@ -541,7 +541,6 @@ impl Function for HttpRequest {
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
-    use crate::compiler::value::VrlValueConvert;
     use crate::value;
 
     fn execute_http_request(http_request_fn: &HttpRequestFn) -> Resolved {

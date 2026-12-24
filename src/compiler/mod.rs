@@ -145,7 +145,7 @@ pub fn compile_with_state(
     let result = Compiler::compile(fns, ast.clone(), state, config);
 
     if unused_expression_check_enabled {
-        let unused_warnings = check_for_unused_results(&ast);
+        let unused_warnings = check_for_unused_results(&ast, fns);
         if !unused_warnings.is_empty() {
             return result.map(|mut compilation_result| {
                 compilation_result.warnings.extend(unused_warnings);

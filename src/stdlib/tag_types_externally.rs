@@ -67,7 +67,7 @@ impl Function for TagTypesExternally {
     ) -> Compiled {
         let value = arguments.required("value");
 
-        Ok(TagTypesExternallyFn { value }.as_expr())
+        Ok(TagTypesExternallyFn { value }.into())
     }
 
     fn parameters(&self) -> &'static [Parameter] {
