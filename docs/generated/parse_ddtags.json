@@ -23,7 +23,7 @@
     },
     {
       "name": "only",
-      "description": "A literal array of tag keys to keep. All other tags are skipped. Keys match regardless of ASCII case, and the result uses the spelling given here. If omitted, all tags are kept.",
+      "description": "A literal array of tag keys to keep, each a string literal. All other tags are skipped. Keys match regardless of ASCII case, and the result uses the spelling given here. If omitted, all tags are kept.",
       "required": false,
       "type": [
         "array"

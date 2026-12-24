@@ -19,7 +19,7 @@ const PARAMETERS: &[Parameter] = &[
     Parameter::optional(
         "only",
         kind::ARRAY,
-        "A literal array of tag keys to keep. All other tags are skipped. Keys match regardless of ASCII case, and the result uses the spelling given here. If omitted, all tags are kept.",
+        "A literal array of tag keys to keep, each a string literal. All other tags are skipped. Keys match regardless of ASCII case, and the result uses the spelling given here. If omitted, all tags are kept.",
     ),
 ];
 
@@ -92,18 +92,17 @@ fn parse_ddtags(value: &Value, multivalue: Value, only: Option<&[KeyString]>) ->
 }
 
 /// Resolves the `only` items at compile time, dropping repeats that differ only by ASCII case.
-fn resolve_only(
-    state: &state::TypeState,
-    items: Vec<expression::Expr>,
-) -> Result<Vec<KeyString>, function::Error> {
+fn resolve_only(items: Vec<expression::Expr>) -> Result<Vec<KeyString>, function::Error> {
     let mut only: Vec<KeyString> = Vec::with_capacity(items.len());
     for expr in items {
-        let value = expr.resolve_constant(state).ok_or_else(|| {
-            function::Error::ExpectedStaticExpression {
+        // Only literals: a variable's compile-time value can be stale by the time the call runs.
+        let expression::Expr::Literal(literal) = &expr else {
+            return Err(function::Error::ExpectedStaticExpression {
                 keyword: "only",
                 expr: Box::new(expr),
-            }
-        })?;
+            });
+        };
+        let value = literal.to_value();
         let Ok(key) = value.try_bytes_utf8_lossy().map(KeyString::from) else {
             return Err(function::Error::InvalidArgument {
                 keyword: "only",
@@ -201,7 +200,7 @@ impl Function for ParseDdtags {
 
     fn compile(
         &self,
-        state: &state::TypeState,
+        _state: &state::TypeState,
         _ctx: &mut FunctionCompileContext,
         arguments: ArgumentList,
     ) -> Compiled {
@@ -210,7 +209,7 @@ impl Function for ParseDdtags {
 
         let only = arguments
             .optional_array("only")?
-            .map(|items| resolve_only(state, items))
+            .map(resolve_only)
             .transpose()?;
 
         Ok(ParseDdtagsFn {
@@ -392,6 +391,7 @@ mod tests {
         for source in [
             r#"parse_ddtags("env:prod", only: [.key])"#,
             r#"parse_ddtags("env:prod", only: array!(.keys))"#,
+            r#"key = "env"; parse_ddtags("env:prod", only: [key])"#,
         ] {
             assert!(crate::compiler::compile(source, &crate::stdlib::all()).is_err());
         }
