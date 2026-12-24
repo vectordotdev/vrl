@@ -135,7 +135,7 @@ impl Function for ParseDdtags {
             value for each key wins and values are stored as plain strings.
 
             Use `only` to keep just the tags you need. This is cheaper than parsing every
-            tag, most of all with `multivalue: false`, where parsing stops as soon as every
+            tag, particularly when using `multivalue: false`, where parsing stops as soon as every
             listed key has been found.
         "#}
     }
