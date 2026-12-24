@@ -1,7 +1,7 @@
 use crate::compiler::prelude::*;
 use lz4rip::block::{DecompressError, decompress};
 use lz4rip::frame::FrameDecoder;
-use std::io;
+use std::io::Read;
 
 static DEFAULT_BUF_SIZE: Value = Value::Integer(1_000_000);
 static DEFAULT_PREPENDED_SIZE: Value = Value::Boolean(false);
@@ -124,7 +124,7 @@ fn decode_lz4(value: Value, buf_size: usize, prepended_size: bool) -> Resolved {
     let compressed_data = value.try_bytes()?;
 
     if is_lz4_frame(&compressed_data) {
-        decode_lz4_frame(&compressed_data, buf_size)
+        decode_lz4_frame(&compressed_data)
     } else {
         decode_lz4_block(&compressed_data, buf_size, prepended_size)
     }
@@ -134,12 +134,14 @@ fn is_lz4_frame(data: &[u8]) -> bool {
     data.starts_with(&LZ4_FRAME_MAGIC)
 }
 
-fn decode_lz4_frame(compressed_data: &[u8], initial_capacity: usize) -> Resolved {
-    let mut output_buffer = Vec::with_capacity(initial_capacity);
+fn decode_lz4_frame(compressed_data: &[u8]) -> Resolved {
+    // The decoder sizes the buffer by the frame. Reserving `buf_size` would keep that much
+    // memory for as long as the decoded value lives.
+    let mut output_buffer = Vec::new();
     // Decode the first frame and ignore anything after it.
-    let mut decoder = FrameDecoder::new(std::io::Cursor::new(compressed_data)).stop_at_frame_end();
+    let mut decoder = FrameDecoder::new(compressed_data).stop_at_frame_end();
 
-    match io::copy(&mut decoder, &mut output_buffer) {
+    match decoder.read_to_end(&mut output_buffer) {
         Ok(_) => Ok(Value::Bytes(output_buffer.into())),
         Err(e) => Err(format!("unable to decode value with lz4 frame decoder: {e}").into()),
     }
