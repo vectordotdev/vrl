@@ -1,4 +1,5 @@
-//! Compares the native `parse_ddtags` function with the same parsing written in plain VRL.
+//! Compares the native `parse_ddtags` function with the same parsing written in plain VRL,
+//! and measures what the `only` list saves.
 use std::hint::black_box;
 
 use criterion::{BatchSize, Criterion, criterion_group, criterion_main};
@@ -61,6 +62,34 @@ oncall_schedule:payments-primary-rotation-2024";
 
 const NATIVE: &str = ".parsed = parse_ddtags(string!(.ddtags))";
 
+// `multivalue: false` can stop at the last listed key, so its position in `DDTAGS` matters.
+const ONLY: &[(&str, &str)] = &[
+    (
+        "native_single_value",
+        ".parsed = parse_ddtags(string!(.ddtags), multivalue: false)",
+    ),
+    (
+        "all_then_pick",
+        "tags = parse_ddtags(string!(.ddtags)); .parsed = {\"env\": tags.env, \"service\": tags.service}",
+    ),
+    (
+        "only_multivalue",
+        r#".parsed = parse_ddtags(string!(.ddtags), only: ["env", "service"])"#,
+    ),
+    (
+        "only_single_value_early",
+        r#".parsed = parse_ddtags(string!(.ddtags), multivalue: false, only: ["env", "service"])"#,
+    ),
+    (
+        "only_single_value_late",
+        r#".parsed = parse_ddtags(string!(.ddtags), multivalue: false, only: ["env", "oncall_schedule"])"#,
+    ),
+    (
+        "only_single_value_missing",
+        r#".parsed = parse_ddtags(string!(.ddtags), multivalue: false, only: ["env", "absent"])"#,
+    ),
+];
+
 const PURE_VRL: &str = r#"
     result = {}
     for_each(split(string!(.ddtags), ",")) -> |_i, tag| {
@@ -114,12 +143,18 @@ fn bench_parse_ddtags(c: &mut Criterion) {
     );
 
     let mut group = c.benchmark_group("parse_ddtags");
-    for (name, program) in [("native", &native), ("pure_vrl", &pure_vrl)] {
+    let only = ONLY
+        .iter()
+        .map(|(name, source)| (*name, compile_vrl(source)));
+    for (name, program) in [("native", native), ("pure_vrl", pure_vrl)]
+        .into_iter()
+        .chain(only)
+    {
         group.bench_function(name, |b| {
             b.iter_batched(
                 target,
                 |mut t| {
-                    black_box(runtime.resolve(&mut t, program, &TimeZone::default())).unwrap();
+                    black_box(runtime.resolve(&mut t, &program, &TimeZone::default())).unwrap();
                     runtime.clear();
                     t
                 },

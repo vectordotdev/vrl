@@ -2,7 +2,7 @@
   "anchor": "parse_ddtags",
   "name": "parse_ddtags",
   "category": "Parse",
-  "description": "Parses the `value` as a Datadog tag string: comma-separated `key:value` pairs\nsuch as `\"env:prod,host:server1,host:server2\"`.\n\nWhen `multivalue` is `true` (the default), every value is wrapped in an array so\nthat duplicate keys are preserved. When `multivalue` is `false`, the first\nvalue for each key wins and values are stored as plain strings.",
+  "description": "Parses the `value` as a Datadog tag string: comma-separated `key:value` pairs\nsuch as `\"env:prod,host:server1,host:server2\"`.\n\nWhen `multivalue` is `true` (the default), every value is wrapped in an array so\nthat duplicate keys are preserved. When `multivalue` is `false`, the first\nvalue for each key wins and values are stored as plain strings.\n\nUse `only` to keep just the tags you need. This is cheaper than parsing every\ntag, most of all with `multivalue: false`, where parsing stops as soon as every\nlisted key has been found.",
   "arguments": [
     {
       "name": "value",
@@ -20,6 +20,14 @@
         "boolean"
       ],
       "default": "true"
+    },
+    {
+      "name": "only",
+      "description": "A literal array of tag keys to keep. All other tags are skipped. Keys match regardless of ASCII case, and the result uses the spelling given here. If omitted, all tags are kept.",
+      "required": false,
+      "type": [
+        "array"
+      ]
     }
   ],
   "return": {
@@ -71,6 +79,19 @@
       "return": {
         "novalue": true,
         "url": "https://example.com:8080/path"
+      }
+    },
+    {
+      "title": "Keep only some tags",
+      "source": "parse_ddtags(\"env:prod,host:a,service:web,host:b\", only: [\"env\", \"host\"])",
+      "return": {
+        "env": [
+          "prod"
+        ],
+        "host": [
+          "a",
+          "b"
+        ]
       }
     }
   ],
