@@ -1881,6 +1881,14 @@ bench_function! {
             "url": "https://example.com:8080/path",
         }))
     }
+
+    only {
+        args: func_args![value: "env:prod,host:server1,url:https://example.com:8080/path,host:server2,standalone", multivalue: false, only: value!(["env", "host"])],
+        want: Ok(value!({
+            "env": "prod",
+            "host": "server1",
+        }))
+    }
 }
 
 bench_function! {
