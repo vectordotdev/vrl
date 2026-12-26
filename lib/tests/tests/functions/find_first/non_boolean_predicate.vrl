@@ -1,0 +1,5 @@
+# result:
+# function call error for "find_first" at (48:82): closure must return a boolean, got integer
+
+v = if .c == true { {"a": true} } else { [1] }
+find_first(v) -> |_k, val| { val }
