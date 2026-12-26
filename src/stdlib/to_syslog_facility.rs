@@ -1,6 +1,6 @@
 use crate::compiler::prelude::*;
 
-fn to_syslog_facility(value: Value) -> Resolved {
+pub(crate) fn to_syslog_facility(value: Value) -> Resolved {
     let value = value.try_integer()?;
     // Facility codes: https://en.wikipedia.org/wiki/Syslog#Facility
     let code = match value {

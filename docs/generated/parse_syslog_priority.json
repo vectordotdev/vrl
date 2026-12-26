@@ -1,0 +1,55 @@
+{
+  "anchor": "parse_syslog_priority",
+  "name": "parse_syslog_priority",
+  "category": "Parse",
+  "description": "Parses the `value`, a Syslog [priority](https://datatracker.ietf.org/doc/html/rfc5424#section-6.2.1) (`PRI`) value, into its facility and severity. The priority is `facility * 8 + severity`, so valid priorities range from `0` to `191`. Both the keywords (as returned by `to_syslog_facility` and `to_syslog_level`) and the numeric codes are returned. This is useful for messages that only partially follow the Syslog RFCs, where the priority is often the only reliable field.",
+  "arguments": [
+    {
+      "name": "value",
+      "description": "The Syslog priority, either as an integer or as a string such as `\"34\"` or `\"<34>\"`.",
+      "required": true,
+      "type": [
+        "string",
+        "integer"
+      ]
+    }
+  ],
+  "return": {
+    "types": [
+      "object"
+    ]
+  },
+  "internal_failure_reasons": [
+    "`value` is not an integer between `0` and `191`, or a string containing one, optionally wrapped in angle brackets (for example `<34>`)."
+  ],
+  "examples": [
+    {
+      "title": "Parse Syslog priority",
+      "source": "parse_syslog_priority!(22)",
+      "return": {
+        "facility": "mail",
+        "facility_code": 2,
+        "priority": 22,
+        "severity": "info",
+        "severity_code": 6
+      }
+    },
+    {
+      "title": "Parse Syslog priority header",
+      "source": "parse_syslog_priority!(\"<165>\")",
+      "return": {
+        "facility": "local4",
+        "facility_code": 20,
+        "priority": 165,
+        "severity": "notice",
+        "severity_code": 5
+      }
+    },
+    {
+      "title": "Invalid priority",
+      "source": "parse_syslog_priority!(192)",
+      "raises": "function call error for \"parse_syslog_priority\" at (0:27): syslog priority 192 not valid"
+    }
+  ],
+  "pure": true
+}

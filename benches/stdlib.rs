@@ -139,6 +139,7 @@ criterion_group!(
               parse_regex_all_concurrent,
               parse_ruby_hash,
               parse_syslog,
+              parse_syslog_priority,
               parse_timestamp,
               parse_tokens,
               parse_url,
@@ -2562,6 +2563,32 @@ bench_function! {
             },
             "message": "Try to override the THX port, maybe it will reboot the neural interface!",
             "version": 1,
+        }))
+    }
+}
+
+bench_function! {
+    parse_syslog_priority => vrl::stdlib::ParseSyslogPriority;
+
+    integer {
+        args: func_args![value: 22],
+        want: Ok(value!({
+            "priority": 22,
+            "facility": "mail",
+            "facility_code": 2,
+            "severity": "info",
+            "severity_code": 6,
+        }))
+    }
+
+    string {
+        args: func_args![value: "<165>"],
+        want: Ok(value!({
+            "priority": 165,
+            "facility": "local4",
+            "facility_code": 20,
+            "severity": "notice",
+            "severity_code": 5,
         }))
     }
 }
