@@ -137,6 +137,7 @@ cfg_if::cfg_if! {
         mod parse_regex_all;
         mod parse_ruby_hash;
         mod parse_syslog;
+        mod parse_syslog_priority;
         mod parse_timestamp;
         mod parse_tokens;
         mod parse_url;
@@ -400,6 +401,7 @@ cfg_if::cfg_if! {
             parse_regex_all::ParseRegexAll,
             parse_ruby_hash::ParseRubyHash,
             parse_syslog::ParseSyslog,
+            parse_syslog_priority::ParseSyslogPriority,
             parse_timestamp::ParseTimestamp,
             parse_tokens::ParseTokens,
             parse_url::ParseUrl,
