@@ -7,7 +7,7 @@ where
     match value {
         Value::Object(object) => {
             for (key, value) in object {
-                if is_match(&runner.run_key_value(ctx, &key, &value)?) {
+                if is_match(&runner.run_key_value(ctx, &key, &value)?)? {
                     return Ok(Value::Object(ObjectMap::from([(key, value)])));
                 }
             }
@@ -16,7 +16,7 @@ where
 
         Value::Array(array) => {
             for (index, value) in array.into_iter().enumerate() {
-                if is_match(&runner.run_index_value(ctx, index, &value)?) {
+                if is_match(&runner.run_index_value(ctx, index, &value)?)? {
                     return Ok(value);
                 }
             }
@@ -27,10 +27,10 @@ where
     }
 }
 
-fn is_match(value: &Value) -> bool {
+fn is_match(value: &Value) -> Result<bool, ExpressionError> {
     value
         .as_boolean()
-        .expect("compiler guarantees boolean return type")
+        .ok_or_else(|| format!("closure must return a boolean, got {}", value.kind()).into())
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -165,7 +165,10 @@ impl FunctionExpression for FindFirstFn {
             block,
             block_type_def: _,
         } = &self.closure;
-        let runner = closure::Runner::new(variables, |ctx| block.resolve(ctx));
+        let runner = closure::Runner::new(variables, |ctx| match block.resolve(ctx) {
+            Ok(value) | Err(ExpressionError::Return { value, .. }) => Ok(value),
+            err @ Err(_) => err,
+        });
 
         find_first(value, ctx, &runner)
     }
@@ -182,6 +185,6 @@ impl FunctionExpression for FindFirstFn {
             kind = kind.union(Kind::object(Collection::any()));
         }
 
-        type_def.with_kind(kind)
+        type_def.with_kind(kind.without_undefined())
     }
 }
