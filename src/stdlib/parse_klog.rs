@@ -65,7 +65,7 @@ static REGEX_KLOG: LazyLock<Regex> = LazyLock::new(|| {
         \s                                                             # Match one whitespace.
         (?P<file>.+):(?P<line>\d+)                                     # Match any character (greedily), ended by `:` and at least one digit.
         \]\s                                                           # Match `]` and one whitespace.
-        (?P<message>.*?)                                               # Match any characters (non-greedily).
+        (?P<message>(?s:.*?))                                          # Match any characters, newlines included (non-greedily).
         \s*$                                                           # Match any number of whitespaces to be stripped from the end.
     ").expect("failed compiling regex for klog")
 });
@@ -218,6 +218,19 @@ mod tests {
                 "file" => "klog.go",
                 "line" => 70,
                 "message" => "hello from klog",
+            }),
+            tdef: TypeDef::object(inner_kind()).fallible(),
+        }
+
+        log_line_multiline_message {
+            args: func_args![value: "E0505 17:59:40.692994     777 kuberuntime_manager.go:1341] \"Unhandled Error\" err=<\n\tinit container: not found\n > logger=\"UnhandledError\"\n"],
+            want: Ok(btreemap! {
+                "level" => "error",
+                "timestamp" => Value::Timestamp(DateTime::parse_from_rfc3339(&format!("{}-05-05T17:59:40.692994Z", Utc::now().year())).unwrap().into()),
+                "id" => 777,
+                "file" => "kuberuntime_manager.go",
+                "line" => 1341,
+                "message" => "\"Unhandled Error\" err=<\n\tinit container: not found\n > logger=\"UnhandledError\"",
             }),
             tdef: TypeDef::object(inner_kind()).fallible(),
         }
