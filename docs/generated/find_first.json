@@ -1,0 +1,47 @@
+{
+  "anchor": "find_first",
+  "name": "find_first",
+  "category": "Enumerate",
+  "description": "Returns the first element of a collection for which the closure\nreturns `true`, or `null` if no element matches.\n\nFor arrays, the matching element is returned. For objects, an\nobject containing only the first matching key-value pair is\nreturned. Iteration stops at the first match.\n\nThis function currently *does not* support recursive iteration.\n\nThe function uses the function closure syntax to allow reading\nthe key-value or index-value combination for each item in the\ncollection.\n\nThe same scoping rules apply to closure blocks as they do for\nregular blocks. This means that any variable defined in parent scopes\nis accessible, and mutations to those variables are preserved,\nbut any new variables instantiated in the closure block are\nunavailable outside of the block.\n\nSee the examples below to learn about the closure syntax.",
+  "arguments": [
+    {
+      "name": "value",
+      "description": "The array or object to search.",
+      "required": true,
+      "type": [
+        "object",
+        "array"
+      ]
+    }
+  ],
+  "return": {
+    "types": [
+      "any"
+    ],
+    "rules": [
+      "Returns the first matching element if `value` is an array.",
+      "Returns an object with the first matching key-value pair if `value` is an object.",
+      "Returns `null` if no element matches."
+    ]
+  },
+  "examples": [
+    {
+      "title": "Find the first string in an array",
+      "source": "find_first([{}, \"abc\", \"def\"]) -> |_index, value| { is_string(value) }",
+      "return": "abc"
+    },
+    {
+      "title": "Find the first matching key-value pair in an object",
+      "source": "find_first({ \"a\": 1, \"b\": 2, \"c\": 3 }) -> |_key, value| { value > 1 }",
+      "return": {
+        "b": 2
+      }
+    },
+    {
+      "title": "No match",
+      "source": "find_first([1, 2, 3]) -> |_index, value| { value > 5 }",
+      "return": null
+    }
+  ],
+  "pure": true
+}

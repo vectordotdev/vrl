@@ -1,0 +1,5 @@
+# object: { "data": { "fun_args": [{ "timeout": 30 }, "state.apply", "test=True"] } }
+# result: { "data": { "fun_args": [{ "timeout": 30 }, "state.apply", "test=True"] }, "first_arg": "state.apply" }
+
+.first_arg = find_first(array!(.data.fun_args)) -> |_index, value| { is_string(value) }
+.

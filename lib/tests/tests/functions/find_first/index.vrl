@@ -1,0 +1,3 @@
+# result: "c"
+
+find_first(["a", "b", "c", "d"]) -> |index, _value| { index == 2 }
