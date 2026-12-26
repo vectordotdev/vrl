@@ -2,8 +2,7 @@ use crate::compiler::prelude::*;
 
 use std::collections::BTreeMap;
 
-use super::to_syslog_facility::to_syslog_facility;
-use super::to_syslog_level::to_syslog_level;
+use syslog_loose::decompose_pri;
 
 const MAX_PRIORITY: i64 = 191;
 
@@ -38,20 +37,21 @@ fn parse_syslog_priority(value: Value) -> Resolved {
         }
     };
 
-    if !(0..=MAX_PRIORITY).contains(&priority) {
-        return Err(format!("syslog priority {priority} not valid").into());
-    }
-
     // Priority = Facility * 8 + Severity: https://datatracker.ietf.org/doc/html/rfc5424#section-6.2.1
-    let facility_code = priority / 8;
-    let severity_code = priority % 8;
+    let decomposed = u8::try_from(priority)
+        .ok()
+        .filter(|pri| i64::from(*pri) <= MAX_PRIORITY)
+        .map(decompose_pri);
+    let Some((Some(facility), Some(severity))) = decomposed else {
+        return Err(format!("syslog priority {priority} not valid").into());
+    };
 
     Ok(Value::Object(ObjectMap::from([
         ("priority".into(), priority.into()),
-        ("facility".into(), to_syslog_facility(facility_code.into())?),
-        ("facility_code".into(), facility_code.into()),
-        ("severity".into(), to_syslog_level(severity_code.into())?),
-        ("severity_code".into(), severity_code.into()),
+        ("facility".into(), facility.as_str().into()),
+        ("facility_code".into(), (facility as i64).into()),
+        ("severity".into(), severity.as_str().into()),
+        ("severity_code".into(), (severity as i64).into()),
     ])))
 }
 
@@ -74,7 +74,7 @@ impl Function for ParseSyslogPriority {
     }
 
     fn description(&self) -> &'static str {
-        "Parses the `value`, a Syslog [priority](https://datatracker.ietf.org/doc/html/rfc5424#section-6.2.1) (`PRI`) value, into its facility and severity. The priority is `facility * 8 + severity`, so valid priorities range from `0` to `191`. Both the keywords (as returned by `to_syslog_facility` and `to_syslog_level`) and the numeric codes are returned. This is useful for messages that only partially follow the Syslog RFCs, where the priority is often the only reliable field."
+        "Parses the `value`, a Syslog [priority](https://datatracker.ietf.org/doc/html/rfc5424#section-6.2.1) (`PRI`) value, into its facility and severity. The priority is `facility * 8 + severity`, so valid priorities range from `0` to `191`. Both the keywords and the numeric codes are returned. The keywords match the `facility` and `severity` fields returned by `parse_syslog`, so this function can be used as a fallback when a message cannot be fully parsed as Syslog."
     }
 
     fn category(&self) -> &'static str {
@@ -202,6 +202,42 @@ mod tests {
                 facility_code: 23,
                 severity: "debug",
                 severity_code: 7,
+            })),
+            tdef: TypeDef::object(inner_kind()).fallible(),
+        }
+
+        audit {
+            args: func_args![value: 104],
+            want: Ok(value!({
+                priority: 104,
+                facility: "audit",
+                facility_code: 13,
+                severity: "emerg",
+                severity_code: 0,
+            })),
+            tdef: TypeDef::object(inner_kind()).fallible(),
+        }
+
+        alert {
+            args: func_args![value: 113],
+            want: Ok(value!({
+                priority: 113,
+                facility: "alert",
+                facility_code: 14,
+                severity: "alert",
+                severity_code: 1,
+            })),
+            tdef: TypeDef::object(inner_kind()).fallible(),
+        }
+
+        clockd {
+            args: func_args![value: 123],
+            want: Ok(value!({
+                priority: 123,
+                facility: "clockd",
+                facility_code: 15,
+                severity: "err",
+                severity_code: 3,
             })),
             tdef: TypeDef::object(inner_kind()).fallible(),
         }
