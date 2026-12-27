@@ -48,6 +48,7 @@ cfg_if::cfg_if! {
         mod encode_key_value;
         mod encode_logfmt;
         mod encode_lz4;
+        mod encode_msgpack;
         mod encode_percent;
         mod encode_punycode;
         mod encode_snappy;
@@ -131,6 +132,7 @@ cfg_if::cfg_if! {
         mod parse_klog;
         mod parse_linux_authorization;
         mod parse_logfmt;
+        mod parse_msgpack;
         mod parse_nginx_log;
         mod parse_query_string;
         mod parse_regex;
@@ -312,6 +314,7 @@ cfg_if::cfg_if! {
             encode_key_value::EncodeKeyValue,
             encode_logfmt::EncodeLogfmt,
             encode_lz4::EncodeLz4,
+            encode_msgpack::EncodeMsgpack,
             encode_percent::EncodePercent,
             encode_punycode::EncodePunycode,
             encode_snappy::EncodeSnappy,
@@ -394,6 +397,7 @@ cfg_if::cfg_if! {
             parse_klog::ParseKlog,
             parse_linux_authorization::ParseLinuxAuthorization,
             parse_logfmt::ParseLogFmt,
+            parse_msgpack::ParseMsgpack,
             parse_nginx_log::ParseNginxLog,
             parse_query_string::ParseQueryString,
             parse_regex::ParseRegex,

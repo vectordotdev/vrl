@@ -1,0 +1,66 @@
+{
+  "anchor": "parse_msgpack",
+  "name": "parse_msgpack",
+  "category": "Parse",
+  "description": "Parses the `value` as [MessagePack](https://msgpack.org).",
+  "arguments": [
+    {
+      "name": "value",
+      "description": "The MessagePack payload to parse.",
+      "required": true,
+      "type": [
+        "string"
+      ]
+    }
+  ],
+  "return": {
+    "types": [
+      "string",
+      "integer",
+      "float",
+      "boolean",
+      "object",
+      "array",
+      "null"
+    ]
+  },
+  "internal_failure_reasons": [
+    "`value` is not a valid MessagePack-formatted payload."
+  ],
+  "examples": [
+    {
+      "title": "Parse MessagePack",
+      "source": "parse_msgpack!(decode_base64!(\"gaVmaWVsZKV2YWx1ZQ==\"))",
+      "return": {
+        "field": "value"
+      }
+    },
+    {
+      "title": "array",
+      "source": "parse_msgpack!(decode_base64!(\"ksMA\"))",
+      "return": [
+        true,
+        0
+      ]
+    },
+    {
+      "title": "string",
+      "source": "parse_msgpack!(decode_base64!(\"pWhlbGxv\"))",
+      "return": "hello"
+    },
+    {
+      "title": "integer",
+      "source": "parse_msgpack!(decode_base64!(\"Kg==\"))",
+      "return": 42
+    },
+    {
+      "title": "boolean",
+      "source": "parse_msgpack!(decode_base64!(\"wg==\"))",
+      "return": false
+    }
+  ],
+  "notices": [
+    "Only MessagePack types that map onto VRL types are returned."
+  ],
+  "pure": true
+}
