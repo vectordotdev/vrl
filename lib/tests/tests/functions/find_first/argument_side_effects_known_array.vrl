@@ -1,0 +1,4 @@
+# result: null
+
+x = [1]
+find_first({ saved = x; x = [true]; saved }) -> |_k, v| { v } ?? null

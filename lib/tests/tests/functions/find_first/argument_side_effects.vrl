@@ -1,0 +1,5 @@
+# result: { "found": null, "typedef": { "integer": true, "null": true, "object": {}, "object_unknown_infinite": { "any": true } } }
+
+x = if .c == true { {"a": true} } else { [1] }
+found = find_first({ saved = x; x = [true]; saved }) -> |_k, v| { v } ?? null
+{ "found": found, "typedef": type_def(found) }

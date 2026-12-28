@@ -1,0 +1,4 @@
+# result: true
+
+items = ["a"]
+contains_all(substrings: [find_first(items) -> |_i, _v| { true } || "a"], value: { items = ["a", "b"]; "abc" })

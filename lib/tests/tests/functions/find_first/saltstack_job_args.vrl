@@ -1,0 +1,8 @@
+# result: [null, "abc", "abc", "abc"]
+
+[
+    find_first([]) -> |_index, value| { is_string(value) },
+    find_first(["abc"]) -> |_index, value| { is_string(value) },
+    find_first([{}, "abc"]) -> |_index, value| { is_string(value) },
+    find_first(["abc", "def", {"key1": {}, "key2": "val2"}]) -> |_index, value| { is_string(value) }
+]

@@ -1,0 +1,3 @@
+# result: { "bytes": true, "null": true }
+
+type_def(find_first(["a", "b"]) -> |_index, value| { value == "b" })

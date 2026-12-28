@@ -1,0 +1,7 @@
+# result: ["a", null]
+
+v = if .c == true { {"a": "a"} } else { ["a"] }
+[
+    find_first(v) -> |_k, val| { val == "a" } ?? null,
+    find_first(v) -> |_k, val| { val == "b" } ?? "error"
+]

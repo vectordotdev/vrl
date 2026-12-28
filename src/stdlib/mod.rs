@@ -57,6 +57,7 @@ cfg_if::cfg_if! {
         mod exists;
         mod filter;
         mod find;
+        mod find_first;
         mod flatten;
         mod float;
         mod floor;
@@ -321,6 +322,7 @@ cfg_if::cfg_if! {
             exists::Exists,
             filter::Filter,
             find::Find,
+            find_first::FindFirst,
             flatten::Flatten,
             float::Float,
             floor::Floor,

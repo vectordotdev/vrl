@@ -1,0 +1,4 @@
+# result: { "bytes": true, "null": true }
+
+v = if .c == true { ["a"] } else { [] }
+type_def(find_first(v) -> |_i, x| { x == "a" })

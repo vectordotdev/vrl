@@ -1,0 +1,4 @@
+# result: "a"
+
+x = ["a"]
+find_first({ saved = x; x = ["a", "b"]; saved }) -> |_k, v| { v == "a" }

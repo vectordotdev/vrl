@@ -1,0 +1,8 @@
+# result: [{ "b": 2 }, { "c": 3 }, null]
+
+obj = { "a": 1, "b": 2, "c": 3 }
+[
+    find_first(obj) -> |_key, value| { value > 1 },
+    find_first(obj) -> |key, _value| { key == "c" },
+    find_first(obj) -> |_key, value| { value > 3 }
+]
