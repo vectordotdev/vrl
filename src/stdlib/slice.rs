@@ -49,10 +49,28 @@ fn slice(start: i64, end: Option<i64>, value: Value) -> Resolved {
         }
     };
     match value {
-        v @ (Value::Bytes(_) | Value::String(_)) => {
-            let v = v.try_bytes().expect("bytes-like");
-            range(v.len() as i64)
-                .map(|range| v.slice(range))
+        // Text is sliced on character boundaries: `truncate!` and `strlen!` count characters,
+        // so a byte-wise `slice!` would split a multi-byte character and corrupt the string.
+        // Only a byte buffer that is not valid UTF-8 keeps the byte-wise behaviour.
+        value if value.is_bytes() => {
+            if let Some(text) = value.to_str() {
+                // `ends[i]` is the byte offset just past the i-th character, so a character range
+                // `[a, b)` is the byte range `[ends[a - 1], ends[b - 1])`, with 0 standing for the start.
+                let ends: Vec<usize> = text
+                    .char_indices()
+                    .map(|(pos, chr)| pos + chr.len_utf8())
+                    .collect();
+                let char_len = ends.len() as i64;
+                let byte_at = |chars: usize| if chars == 0 { 0 } else { ends[chars - 1] };
+                return range(char_len).map(|range| {
+                    let start = byte_at(range.start);
+                    let end = byte_at(range.end);
+                    Value::from(text[start..end].to_owned())
+                });
+            }
+            let bytes = value.try_bytes().expect("bytes-like");
+            range(bytes.len() as i64)
+                .map(|range| bytes.slice(range))
                 .map(Value::from)
         }
         Value::Array(mut v) => range(v.len() as i64)
@@ -77,6 +95,9 @@ impl Function for Slice {
     fn description(&self) -> &'static str {
         indoc! {"
             Returns a slice of `value` between the `start` and `end` positions.
+
+            For a string, positions are characters, so a slice never splits a multi-byte character.
+            For an array, positions are elements.
 
             If the `start` and `end` parameters are negative, they refer to positions counting from the right of the
             string or array. If `end` refers to a position that is greater than the length of the string or array,
@@ -256,6 +277,59 @@ mod tests {
                              end: 9
             ],
             want: Ok("cali"),
+            tdef: TypeDef::bytes().fallible(),
+        }
+
+        // Text positions are characters, not bytes, so multi-byte characters survive intact.
+        utf8_emoji {
+            args: func_args![value: "a\u{1F980}b\u{1F980}c",
+                             start: 1,
+                             end: 4
+            ],
+            want: Ok("\u{1F980}b\u{1F980}"),
+            tdef: TypeDef::bytes().fallible(),
+        }
+
+        utf8_cjk_negative_start {
+            args: func_args![value: "\u{65E5}\u{672C}\u{8A9E}",
+                             start: -2
+            ],
+            want: Ok("\u{672C}\u{8A9E}"),
+            tdef: TypeDef::bytes().fallible(),
+        }
+
+        utf8_accents_length_is_characters {
+            args: func_args![value: "\u{E9}t\u{E9}",
+                             start: 0,
+                             end: 4
+            ],
+            want: Ok("\u{E9}t\u{E9}"),
+            tdef: TypeDef::bytes().fallible(),
+        }
+
+        utf8_empty {
+            args: func_args![value: "\u{65E5}",
+                             start: 1
+            ],
+            want: Ok(""),
+            tdef: TypeDef::bytes().fallible(),
+        }
+
+        utf8_start_out_of_range {
+            args: func_args![value: "\u{65E5}\u{672C}",
+                             start: 3
+            ],
+            want: Err(r#""start" must be between "-2" and "2""#),
+            tdef: TypeDef::bytes().fallible(),
+        }
+
+        // A byte buffer that is not valid UTF-8 is still sliced by bytes.
+        invalid_utf8_bytes {
+            args: func_args![value: value!(b"\xff\xfe\x00\x80"),
+                             start: 1,
+                             end: 3
+            ],
+            want: Ok(value!(b"\xfe\x00")),
             tdef: TypeDef::bytes().fallible(),
         }
 
