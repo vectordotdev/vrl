@@ -1,0 +1,40 @@
+{
+  "anchor": "encode_msgpack",
+  "name": "encode_msgpack",
+  "category": "Codec",
+  "description": "Encodes the `value` to [MessagePack](https://msgpack.org).",
+  "arguments": [
+    {
+      "name": "value",
+      "description": "The value to convert to MessagePack.",
+      "required": true,
+      "type": [
+        "any"
+      ]
+    }
+  ],
+  "return": {
+    "types": [
+      "string"
+    ]
+  },
+  "internal_failure_reasons": [
+    "`value` cannot be encoded as MessagePack."
+  ],
+  "examples": [
+    {
+      "title": "Encode object to MessagePack",
+      "source": "encode_base64(encode_msgpack({\"field\": \"value\"}))",
+      "return": "gaVmaWVsZKV2YWx1ZQ=="
+    },
+    {
+      "title": "Encode array to MessagePack",
+      "source": "encode_base64(encode_msgpack([true, 0]))",
+      "return": "ksMA"
+    }
+  ],
+  "notices": [
+    "Bytes, timestamps and regular expressions are encoded as MessagePack strings, mirroring `encode_json`."
+  ],
+  "pure": true
+}

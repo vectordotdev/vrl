@@ -154,6 +154,7 @@ stdlib-base = [
   "dep:publicsuffix",
   "dep:quoted_printable",
   "dep:rand",
+  "dep:rmp-serde",
   "dep:roxmltree",
   "dep:rust_decimal",
   "dep:snap",
@@ -284,6 +285,7 @@ prost-reflect = { version = "0.16", default-features = false, optional = true }
 unicode-segmentation = "1.12.0"
 lz4_flex = "0.14.0"
 nom-language = { version = "0.1.0", default-features = false }
+rmp-serde = { version = "1", default-features = false, optional = true }
 
 # Dependencies used for non-WASM
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
