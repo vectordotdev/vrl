@@ -50,7 +50,7 @@ impl Function for FindFirst {
             object containing only the first matching key-value pair is
             returned. Iteration stops at the first match.
 
-            This function currently *does not* support recursive iteration.
+            This function *does not* support recursive iteration.
 
             The function uses the function closure syntax to allow reading
             the key-value or index-value combination for each item in the
