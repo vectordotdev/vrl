@@ -2,7 +2,7 @@
   "anchor": "slice",
   "name": "slice",
   "category": "String",
-  "description": "Returns a slice of `value` between the `start` and `end` positions.\n\nIf the `start` and `end` parameters are negative, they refer to positions counting from the right of the\nstring or array. If `end` refers to a position that is greater than the length of the string or array,\na slice up to the end of the string or array is returned.",
+  "description": "Returns a slice of `value` between the `start` and `end` positions.\n\nFor a string, positions are characters, so a slice never splits a multi-byte character.\nFor an array, positions are elements.\n\nIf the `start` and `end` parameters are negative, they refer to positions counting from the right of the\nstring or array. If `end` refers to a position that is greater than the length of the string or array,\na slice up to the end of the string or array is returned.",
   "arguments": [
     {
       "name": "value",
