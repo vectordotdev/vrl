@@ -27,6 +27,17 @@ where
     }
 }
 
+fn element_kind(kind: &Kind) -> Kind {
+    let mut element = Kind::never();
+    if let Some(array) = kind.as_array() {
+        element = element.union(array.reduced_kind());
+    }
+    if let Some(object) = kind.as_object() {
+        element = element.union(object.reduced_kind());
+    }
+    element
+}
+
 fn is_match(value: &Value) -> Result<bool, ExpressionError> {
     value
         .as_boolean()
@@ -195,8 +206,10 @@ impl FunctionExpression for FindFirstFn {
         // Closure parameters are inferred from a single collection variant, and
         // from the argument's type after its side effects, so the predicate can
         // yield a non-boolean at runtime when either differs from the input.
-        let ambiguous_input =
-            (input.contains_array() && input.contains_object()) || type_def.kind() != input;
+        let ambiguous_input = (input.contains_array() && input.contains_object())
+            || element_kind(type_def.kind())
+                .is_superset(&element_kind(input))
+                .is_err();
 
         type_def
             .with_kind(kind.without_undefined())
