@@ -113,14 +113,20 @@ impl Function for FindFirst {
 
     fn compile(
         &self,
-        _state: &state::TypeState,
+        state: &state::TypeState,
         _ctx: &mut FunctionCompileContext,
         arguments: ArgumentList,
     ) -> Compiled {
         let value = arguments.required("value");
+        let input_kind = value.type_def(state).into();
         let closure = arguments.required_closure()?;
 
-        Ok(FindFirstFn { value, closure }.into())
+        Ok(FindFirstFn {
+            value,
+            input_kind,
+            closure,
+        }
+        .into())
     }
 
     fn closure(&self) -> Option<closure::Definition> {
@@ -154,6 +160,7 @@ impl Function for FindFirst {
 #[derive(Debug, Clone)]
 struct FindFirstFn {
     value: Box<dyn Expression>,
+    input_kind: Kind,
     closure: Closure,
 }
 
@@ -175,7 +182,7 @@ impl FunctionExpression for FindFirstFn {
 
     fn type_def(&self, ctx: &state::TypeState) -> TypeDef {
         let type_def = self.value.type_def(ctx);
-        let input = type_def.kind();
+        let input = &self.input_kind;
 
         let mut kind = Kind::null();
         if let Some(array) = input.as_array() {
