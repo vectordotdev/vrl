@@ -3,14 +3,15 @@ use crate::compiler::prelude::*;
 use crate::value;
 use crate::value::ObjectMapEntry;
 use nom::{
-    self, IResult, Parser,
+    self,
     branch::alt,
     bytes::complete::{escaped, tag, take, take_until},
     character::complete::{char, satisfy, space0},
     combinator::{eof, map, opt, peek, rest, verify},
     error::{ContextError, ParseError},
-    multi::{many_m_n, many0, many1, separated_list1},
+    multi::{many0, many1, many_m_n, separated_list1},
     sequence::{delimited, preceded, terminated},
+    IResult, Parser,
 };
 use nom_language::error::VerboseError;
 use std::{
@@ -370,14 +371,18 @@ fn parse_line<'a>(
     whitespace: Whitespace,
     standalone_key: bool,
 ) -> IResult<&'a str, Vec<(KeyString, Value)>, VerboseError<&'a str>> {
-    separated_list1(
-        parse_field_delimiter(field_delimiter),
-        parse_key_value_(
-            key_value_delimiter,
-            field_delimiter,
-            whitespace,
-            standalone_key,
+    // A single trailing `field_delimiter` (as in `a=1; b=2;`) does not start a new pair and is skipped.
+    terminated(
+        separated_list1(
+            parse_field_delimiter(field_delimiter),
+            parse_key_value_(
+                key_value_delimiter,
+                field_delimiter,
+                whitespace,
+                standalone_key,
+            ),
         ),
+        opt(preceded(many0(tag(" ")), tag(field_delimiter))),
     )
     .parse(input)
 }
@@ -621,6 +626,43 @@ mod test {
             msg.contains("line 1") && msg.contains("column 65536"),
             "unexpected error message: {msg}"
         );
+    }
+
+    #[test]
+    fn test_trailing_field_delimiter() {
+        // sudo logs end every command line with `;`
+        assert_eq!(
+            Ok(vec![
+                ("TTY".to_string().into(), "unknown".into()),
+                ("PWD".to_string().into(), "/".into()),
+                ("USER".to_string().into(), "postgres".into()),
+                (
+                    "COMMAND".to_string().into(),
+                    "/usr/pgsql-10/bin/psql".into()
+                ),
+            ]),
+            parse(
+                "TTY=unknown ; PWD=/ ; USER=postgres ; COMMAND=/usr/pgsql-10/bin/psql;",
+                "=",
+                ";",
+                Whitespace::Strict,
+                true,
+            )
+        );
+    }
+
+    #[test]
+    fn test_trailing_field_delimiter_with_spaces() {
+        assert_eq!(
+            Ok(vec![("a".to_string().into(), "1".into())]),
+            parse("a=1,  ", "=", ",", Whitespace::Strict, true)
+        );
+    }
+
+    #[test]
+    fn test_two_trailing_field_delimiters_fail() {
+        // `a=1,,` has an empty pair between the delimiters, which is still an error
+        assert!(parse("a=1,,", "=", ",", Whitespace::Strict, true).is_err());
     }
 
     #[test]
