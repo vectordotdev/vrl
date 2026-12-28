@@ -185,6 +185,13 @@ impl FunctionExpression for FindFirstFn {
             kind = kind.union(Kind::object(Collection::any()));
         }
 
-        type_def.with_kind(kind.without_undefined())
+        // Closure parameters are inferred from a single collection variant, so
+        // when the input may be either an array or an object the predicate can
+        // yield a non-boolean at runtime.
+        let ambiguous_input = input.contains_array() && input.contains_object();
+
+        type_def
+            .with_kind(kind.without_undefined())
+            .maybe_fallible(ambiguous_input)
     }
 }
