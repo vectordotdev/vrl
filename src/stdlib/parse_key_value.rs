@@ -7,7 +7,7 @@ use nom::{
     branch::alt,
     bytes::complete::{escaped, tag, take, take_until},
     character::complete::{char, satisfy, space0},
-    combinator::{eof, map, opt, peek, rest, verify},
+    combinator::{eof, map, not, opt, peek, recognize, rest, verify},
     error::{ContextError, ParseError},
     multi::{many_m_n, many0, many1, separated_list1},
     sequence::{delimited, preceded, terminated},
@@ -397,6 +397,24 @@ fn parse_field_delimiter<'a, E: ParseError<&'a str> + ContextError<&'a str>>(
     }
 }
 
+/// Skip whitespace around the `key_value_delimiter`, but never step onto the
+/// `field_delimiter`: `key:\tnext` has no value, so `key` is standalone.
+fn trim_field_whitespace<'a, E: ParseError<&'a str> + ContextError<&'a str>>(
+    field_delimiter: &'a str,
+) -> impl Fn(&'a str) -> IResult<&'a str, &'a str, E> {
+    move |input| {
+        if field_delimiter == " " {
+            space0(input)
+        } else {
+            recognize(terminated(
+                many0(char(' ')),
+                peek(not(tag(field_delimiter))),
+            ))
+            .parse(input)
+        }
+    }
+}
+
 /// Parse a single `key=value` tuple.
 /// Always accepts `key=`
 /// Accept standalone `key` if `standalone_key` is `true`
@@ -426,7 +444,11 @@ fn parse_key_value_<'a, E: ParseError<&'a str> + ContextError<&'a str>>(
                     many_m_n(
                         usize::from(!standalone_key),
                         1,
-                        delimited(space0, tag(key_value_delimiter), space0),
+                        delimited(
+                            trim_field_whitespace(field_delimiter),
+                            tag(key_value_delimiter),
+                            trim_field_whitespace(field_delimiter),
+                        ),
                     ),
                     parse_value(field_delimiter),
                 )
@@ -770,6 +792,50 @@ mod test {
                 ("foobar".to_string().into(), value!(true))
             ]),
             parse("foo:bar ,   foobar   ", ":", ",", Whitespace::Strict, true)
+        );
+    }
+
+    #[test]
+    fn test_standalone_key_followed_by_key_value() {
+        // A key without a value must not swallow the next `key: value` pair
+        // when the key/value delimiter is also valid inside the next key.
+        assert_eq!(
+            Ok(vec![
+                ("field1".to_string().into(), value!(true)),
+                ("field2".to_string().into(), "2".into()),
+            ]),
+            parse("field1:\tfield2:2", ":", "\t", Whitespace::Lenient, true)
+        );
+        // Leading whitespace before the key is still trimmed in lenient mode.
+        assert_eq!(
+            Ok(vec![
+                ("field1".to_string().into(), value!(true)),
+                ("field2".to_string().into(), "2".into()),
+            ]),
+            parse(
+                "  field1:\t  field2:2",
+                ":",
+                "\t",
+                Whitespace::Lenient,
+                true
+            )
+        );
+    }
+
+    #[test]
+    fn test_standalone_key_followed_by_quoted_value() {
+        assert_eq!(
+            Ok(vec![
+                ("field1".to_string().into(), value!(true)),
+                ("field2".to_string().into(), "v".into()),
+            ]),
+            parse(
+                "field1:\tfield2:\"v\"",
+                ":",
+                "\t",
+                Whitespace::Lenient,
+                true
+            )
         );
     }
 
