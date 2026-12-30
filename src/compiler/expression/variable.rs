@@ -14,10 +14,16 @@ use crate::compiler::{
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Variable {
     ident: Ident,
+    slot: usize,
 }
 
 impl Variable {
-    pub(crate) fn new(span: Span, ident: Ident, local: &LocalEnv) -> Result<Self, Error> {
+    pub(crate) fn new(
+        span: Span,
+        ident: Ident,
+        slot: usize,
+        local: &LocalEnv,
+    ) -> Result<Self, Error> {
         if local.variable(&ident).is_none() {
             let idents = local
                 .variable_idents()
@@ -27,12 +33,17 @@ impl Variable {
             return Err(Error::undefined(ident, span, idents));
         }
 
-        Ok(Self { ident })
+        Ok(Self { ident, slot })
     }
 
     #[must_use]
     pub fn ident(&self) -> &Ident {
         &self.ident
+    }
+
+    #[must_use]
+    pub(crate) fn slot(&self) -> usize {
+        self.slot
     }
 }
 
@@ -40,7 +51,7 @@ impl Expression for Variable {
     fn resolve(&self, ctx: &mut Context) -> Resolved {
         Ok(ctx
             .state()
-            .variable(&self.ident)
+            .slot(self.slot, &self.ident)
             .cloned()
             .unwrap_or(Value::Null))
     }
@@ -166,7 +177,7 @@ mod test {
             },
         );
 
-        let var = Variable::new((0, 0).into(), Ident::new("foo"), &state.local).unwrap();
+        let var = Variable::new((0, 0).into(), Ident::new("foo"), 0, &state.local).unwrap();
         assert_eq!(var.resolve_constant(&state), Some(Value::Integer(42)));
     }
 }

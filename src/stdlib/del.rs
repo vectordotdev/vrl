@@ -25,8 +25,8 @@ fn del(query: &expression::Query, compact: bool, ctx: &mut Context) -> Resolved 
             .ok()
             .flatten()
             .unwrap_or(Value::Null))
-    } else if let Some(ident) = query.variable_ident() {
-        match ctx.state_mut().variable_mut(ident) {
+    } else if let Some(variable) = query.as_variable() {
+        match ctx.state_mut().slot_mut(variable.slot(), variable.ident()) {
             Some(value) => {
                 let new_value = value.get(path).cloned();
                 value.remove(path, compact);

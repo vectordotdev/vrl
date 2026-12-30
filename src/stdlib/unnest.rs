@@ -13,7 +13,10 @@ fn unnest(path: &expression::Query, ctx: &mut Context) -> Resolved {
             unnest_borrowed(root, lookup_buf)
         }
         expression::Target::Internal(v) => {
-            let root = ctx.state().variable(v.ident()).unwrap_or(&Value::Null);
+            let root = ctx
+                .state()
+                .slot(v.slot(), v.ident())
+                .unwrap_or(&Value::Null);
             unnest_borrowed(root, lookup_buf)
         }
         expression::Target::Container(expr) => {
@@ -642,7 +645,7 @@ mod tests {
                 value: None,
             },
         );
-        let var = expression::Variable::new(Span::new(0, 1), ident.clone(), &local).unwrap();
+        let var = expression::Variable::new(Span::new(0, 1), ident.clone(), 0, &local).unwrap();
         let internal_func = UnnestFn {
             path: expression::Query::new(
                 expression::Target::Internal(var),

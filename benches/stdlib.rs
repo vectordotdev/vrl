@@ -195,6 +195,7 @@ criterion_group!(
               upcase,
               values,
               variable_reads::variable_reads,
+              variable_reads::many_locals,
               validate_json_schema,
               zip,
 );

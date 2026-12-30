@@ -142,9 +142,56 @@ impl Output {
     }
 }
 
+#[allow(clippy::struct_field_names)]
 pub struct Runner<'a, T> {
     pub(crate) variables: &'a [Ident],
+    /// Runtime slot of each entry of `variables`, see [`Runner::with_slots`].
+    pub(crate) slots: Option<&'a [usize]>,
     pub(crate) runner: T,
+}
+
+/// A closure parameter: its name and, when the closure was compiled from a
+/// program, its runtime slot. Without a slot it's accessed by name.
+#[derive(Clone, Copy)]
+struct VarRef<'a> {
+    ident: &'a Ident,
+    slot: Option<usize>,
+}
+
+impl VarRef<'_> {
+    /// Unsets the variable, returning its value.
+    fn take(self, state: &mut RuntimeState) -> Option<Value> {
+        match self.slot {
+            Some(slot) => state.replace_slot(slot, self.ident, None),
+            None => state.remove_variable(self.ident),
+        }
+    }
+
+    /// Sets the variable, returning its previous value.
+    fn replace(self, state: &mut RuntimeState, value: Value) -> Option<Value> {
+        match self.slot {
+            Some(slot) => state.replace_slot(slot, self.ident, Some(value)),
+            None => state.swap_variable(self.ident, value),
+        }
+    }
+
+    /// Sets the variable.
+    fn set(self, state: &mut RuntimeState, value: Value) {
+        match self.slot {
+            Some(slot) => state.set_slot(slot, self.ident, value),
+            None => state.set_or_insert_variable(self.ident, value),
+        }
+    }
+
+    /// Puts back a value returned by `take` or `replace`.
+    fn restore(self, state: &mut RuntimeState, value: Option<Value>) {
+        match value {
+            Some(value) => self.set(state, value),
+            None => {
+                self.take(state);
+            }
+        }
+    }
 }
 
 #[allow(clippy::missing_errors_doc)]
@@ -153,7 +200,24 @@ where
     T: Fn(&mut Context) -> Result<Value, ExpressionError>,
 {
     pub fn new(variables: &'a [Ident], runner: T) -> Self {
-        Self { variables, runner }
+        Self {
+            variables,
+            slots: None,
+            runner,
+        }
+    }
+
+    /// Creates a runner that accesses its variables through their runtime
+    /// slots (`Closure::slots`) instead of their names.
+    ///
+    /// `slots` may be empty (closure not built by the compiler), in which case
+    /// this behaves like [`Runner::new`].
+    pub fn with_slots(variables: &'a [Ident], slots: &'a [usize], runner: T) -> Self {
+        Self {
+            variables,
+            slots: Some(slots),
+            runner,
+        }
     }
 
     /// Run the closure to completion, given the provided key/value pair, and
@@ -172,8 +236,8 @@ where
         let cloned_key = key.to_owned();
         let cloned_value = value.clone();
 
-        let key_ident = self.ident(0);
-        let value_ident = self.ident(1);
+        let key_ident = self.var(0);
+        let value_ident = self.var(1);
 
         let old_key = insert(ctx.state_mut(), key_ident, cloned_key.into());
         let old_value = insert(ctx.state_mut(), value_ident, cloned_value);
@@ -204,8 +268,8 @@ where
         // values, instead of owning them.
         let cloned_value = value.clone();
 
-        let index_ident = self.ident(0);
-        let value_ident = self.ident(1);
+        let index_ident = self.var(0);
+        let value_ident = self.var(1);
 
         let old_index = insert(ctx.state_mut(), index_ident, index.into());
         let old_value = insert(ctx.state_mut(), value_ident, cloned_value);
@@ -229,7 +293,7 @@ where
         // TODO: we need to allow `LocalEnv` to take a mutable reference to
         // values, instead of owning them.
         let cloned_key = key.clone();
-        let ident = self.ident(0);
+        let ident = self.var(0);
         let old_key = insert(ctx.state_mut(), ident, cloned_key.into());
 
         let result = (self.runner)(ctx);
@@ -252,7 +316,7 @@ where
         // TODO: we need to allow `LocalEnv` to take a mutable reference to
         // values, instead of owning them.
         let cloned_value = value.clone();
-        let ident = self.ident(0);
+        let ident = self.var(0);
         let old_value = insert(ctx.state_mut(), ident, cloned_value);
 
         let result = (self.runner)(ctx);
@@ -301,8 +365,8 @@ where
         first: Value,
         second: Value,
     ) -> Result<Value, ExpressionError> {
-        let first_ident = self.ident(0);
-        let value_ident = self.ident(1);
+        let first_ident = self.var(0);
+        let value_ident = self.var(1);
 
         let old_first = insert(ctx.state_mut(), first_ident, first);
         let old_value = insert(ctx.state_mut(), value_ident, second);
@@ -327,10 +391,16 @@ where
         LoopScopeGuard::new(self, ctx)
     }
 
-    fn ident(&self, index: usize) -> Option<&Ident> {
+    /// Returns the closure parameter at `index`, `None` if absent or ignored
+    /// (`_`).
+    fn var(&self, index: usize) -> Option<VarRef<'a>> {
         self.variables
             .get(index)
-            .and_then(|v| (!v.is_empty() && v.as_ref() != "_").then_some(v))
+            .filter(|v| !v.is_empty() && v.as_ref() != "_")
+            .map(|ident| VarRef {
+                ident,
+                slot: self.slots.and_then(|slots| slots.get(index).copied()),
+            })
     }
 }
 
@@ -342,9 +412,9 @@ where
 pub struct LoopScopeGuard<'a, 'c, 'b, T> {
     runner: &'a Runner<'a, T>,
     ctx: &'c mut Context<'b>,
-    first_ident: Option<Ident>,
+    first_ident: Option<VarRef<'a>>,
     first_old_value: Option<Value>,
-    second_ident: Option<Ident>,
+    second_ident: Option<VarRef<'a>>,
     second_old_value: Option<Value>,
 }
 
@@ -355,15 +425,11 @@ where
     T: Fn(&mut Context) -> Result<Value, ExpressionError>,
 {
     pub fn new(runner: &'a Runner<'a, T>, ctx: &'c mut Context<'b>) -> Self {
-        let first_ident = runner.ident(0).cloned();
-        let first_old_value = first_ident
-            .as_ref()
-            .and_then(|ident| ctx.state_mut().remove_variable(ident));
+        let first_ident = runner.var(0);
+        let first_old_value = first_ident.and_then(|var| var.take(ctx.state_mut()));
 
-        let second_ident = runner.ident(1).cloned();
-        let second_old_value = second_ident
-            .as_ref()
-            .and_then(|ident| ctx.state_mut().remove_variable(ident));
+        let second_ident = runner.var(1);
+        let second_old_value = second_ident.and_then(|var| var.take(ctx.state_mut()));
 
         Self {
             runner,
@@ -380,13 +446,11 @@ where
         key: KeyString,
         value: Value,
     ) -> Result<Value, ExpressionError> {
-        if let Some(ident) = &self.first_ident {
-            self.ctx
-                .state_mut()
-                .set_or_insert_variable(ident, Value::from(key));
+        if let Some(var) = self.first_ident {
+            var.set(self.ctx.state_mut(), Value::from(key));
         }
-        if let Some(ident) = &self.second_ident {
-            self.ctx.state_mut().set_or_insert_variable(ident, value);
+        if let Some(var) = self.second_ident {
+            var.set(self.ctx.state_mut(), value);
         }
 
         match (self.runner.runner)(self.ctx) {
@@ -400,13 +464,11 @@ where
         index: usize,
         value: Value,
     ) -> Result<Value, ExpressionError> {
-        if let Some(ident) = &self.first_ident {
-            self.ctx
-                .state_mut()
-                .set_or_insert_variable(ident, Value::from(index));
+        if let Some(var) = self.first_ident {
+            var.set(self.ctx.state_mut(), Value::from(index));
         }
-        if let Some(ident) = &self.second_ident {
-            self.ctx.state_mut().set_or_insert_variable(ident, value);
+        if let Some(var) = self.second_ident {
+            var.set(self.ctx.state_mut(), value);
         }
 
         (self.runner.runner)(self.ctx)
@@ -415,38 +477,22 @@ where
 
 impl<T> Drop for LoopScopeGuard<'_, '_, '_, T> {
     fn drop(&mut self) {
-        if let Some(ident) = &self.first_ident {
-            match self.first_old_value.take() {
-                Some(val) => self.ctx.state_mut().set_or_insert_variable(ident, val),
-                None => {
-                    self.ctx.state_mut().remove_variable(ident);
-                }
-            }
+        if let Some(var) = self.first_ident {
+            var.restore(self.ctx.state_mut(), self.first_old_value.take());
         }
-        if let Some(ident) = &self.second_ident {
-            match self.second_old_value.take() {
-                Some(val) => self.ctx.state_mut().set_or_insert_variable(ident, val),
-                None => {
-                    self.ctx.state_mut().remove_variable(ident);
-                }
-            }
+        if let Some(var) = self.second_ident {
+            var.restore(self.ctx.state_mut(), self.second_old_value.take());
         }
     }
 }
 
-fn insert(state: &mut RuntimeState, ident: Option<&Ident>, data: Value) -> Option<Value> {
-    ident.and_then(|ident| state.swap_variable(ident.clone(), data))
+fn insert(state: &mut RuntimeState, var: Option<VarRef<'_>>, data: Value) -> Option<Value> {
+    var.and_then(|var| var.replace(state, data))
 }
 
-fn cleanup(state: &mut RuntimeState, ident: Option<&Ident>, data: Option<Value>) {
-    match (ident, data) {
-        (Some(ident), Some(value)) => {
-            state.insert_variable(ident.clone(), value);
-        }
-        (Some(ident), None) => {
-            state.remove_variable(ident);
-        }
-        _ => {}
+fn cleanup(state: &mut RuntimeState, var: Option<VarRef<'_>>, data: Option<Value>) {
+    if let Some(var) = var {
+        var.restore(state, data);
     }
 }
 

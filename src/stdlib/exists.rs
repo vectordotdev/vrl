@@ -91,8 +91,8 @@ fn exists(query: &expression::Query, ctx: &mut Context) -> Resolved {
             .into());
     }
 
-    if let Some(ident) = query.variable_ident() {
-        return match ctx.state().variable(ident) {
+    if let Some(variable) = query.as_variable() {
+        return match ctx.state().slot(variable.slot(), variable.ident()) {
             Some(value) => Ok(value.get(path).is_some().into()),
             None => Ok(false.into()),
         };

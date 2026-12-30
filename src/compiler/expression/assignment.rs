@@ -1,4 +1,4 @@
-use std::{convert::TryFrom, fmt};
+use std::fmt;
 
 use chrono::{TimeZone, Utc};
 use ordered_float::NotNan;
@@ -36,6 +36,7 @@ impl Assignment {
         state: &TypeState,
         fallible_rhs: Option<&CompilerError>,
         config: &CompileConfig,
+        slot: &mut impl FnMut(&Ident) -> usize,
     ) -> Result<Self, Error> {
         let (_, variant) = node.take();
 
@@ -78,7 +79,7 @@ impl Assignment {
                 }
 
                 let expr = expr.into_inner();
-                let target = Target::try_from(target.into_inner())?;
+                let target = Target::new(target.into_inner(), slot)?;
                 verify_mutable(&target, config, expr_span, assignment_span)?;
                 verify_overwritable(
                     &target,
@@ -133,7 +134,7 @@ impl Assignment {
                 // "ok" target takes on the type definition of the value, but is
                 // set to being infallible, as the error will be captured by the
                 // "err" target.
-                let ok = Target::try_from(ok.into_inner())?;
+                let ok = Target::new(ok.into_inner(), slot)?;
                 verify_mutable(&ok, config, expr_span, ok_span)?;
                 verify_overwritable(
                     &ok,
@@ -148,7 +149,7 @@ impl Assignment {
 
                 // "err" target is assigned `null` or a string containing the
                 // error message.
-                let err = Target::try_from(err.into_inner())?;
+                let err = Target::new(err.into_inner(), slot)?;
                 verify_mutable(&err, config, expr_span, err_span)?;
                 verify_overwritable(
                     &err,
@@ -251,7 +252,7 @@ fn verify_mutable(
                 Ok(())
             }
         }
-        Target::Internal(_, _) | Target::Noop => Ok(()),
+        Target::Internal(..) | Target::Noop => Ok(()),
     }
 }
 
@@ -271,7 +272,7 @@ fn verify_overwritable(
 
     let root_kind = match target {
         Target::Noop => Kind::any(),
-        Target::Internal(ident, _) => state
+        Target::Internal(ident, ..) => state
             .local
             .variable(ident)
             .map_or_else(Kind::any, |detail| detail.type_def.kind().clone()),
@@ -319,7 +320,7 @@ fn verify_overwritable(
         }
 
         let parent_str = match target {
-            Target::Internal(ident, _) => format!("{ident}{path}"),
+            Target::Internal(ident, ..) => format!("{ident}{path}"),
             Target::External(_) => {
                 if path.is_root() && remainder_str.starts_with('.') {
                     #[allow(clippy::assigning_clones)]
@@ -394,7 +395,8 @@ impl fmt::Debug for Assignment {
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub(crate) enum Target {
     Noop,
-    Internal(Ident, OwnedValuePath),
+    /// A variable, with the path inside it and its runtime slot.
+    Internal(Ident, OwnedValuePath, usize),
     External(OwnedTargetPath),
 }
 
@@ -402,7 +404,7 @@ impl Target {
     fn insert_type_def(&self, state: &mut TypeState, new_type_def: TypeDef, value: Option<Value>) {
         match self {
             Self::Noop => {}
-            Self::Internal(ident, path) => {
+            Self::Internal(ident, path, _) => {
                 let type_def = match state.local.variable(ident) {
                     None => TypeDef::never().with_type_inserted(path, new_type_def),
                     Some(Details { type_def, .. }) => {
@@ -440,22 +442,20 @@ impl Target {
 
         match self {
             Noop => {}
-            Internal(ident, path) => {
+            Internal(ident, path, slot) => {
                 // Get the provided path, or else insert into the variable
                 // without any path appended and return early.
                 if path.is_root() {
-                    return ctx.state_mut().insert_variable(ident.clone(), value);
+                    return ctx.state_mut().set_slot(*slot, ident, value);
                 }
 
                 // Update existing variable using the provided path, or create a
                 // new value in the store.
-                match ctx.state_mut().variable_mut(ident) {
+                match ctx.state_mut().slot_mut(*slot, ident) {
                     Some(stored) => {
                         stored.insert(path, value);
                     }
-                    None => ctx
-                        .state_mut()
-                        .insert_variable(ident.clone(), value.at_path(path)),
+                    None => ctx.state_mut().set_slot(*slot, ident, value.at_path(path)),
                 }
             }
 
@@ -468,7 +468,7 @@ impl Target {
     fn path(&self) -> OwnedValuePath {
         match self {
             Self::Noop => OwnedValuePath::root(),
-            Self::Internal(_, path) => path.clone(),
+            Self::Internal(_, path, _) => path.clone(),
             Self::External(target_path) => target_path.path.clone(),
         }
     }
@@ -480,8 +480,8 @@ impl fmt::Display for Target {
 
         match self {
             Noop => f.write_str("_"),
-            Internal(ident, path) if path.is_root() => ident.fmt(f),
-            Internal(ident, path) => write!(f, "{ident}{path}"),
+            Internal(ident, path, _) if path.is_root() => ident.fmt(f),
+            Internal(ident, path, _) => write!(f, "{ident}{path}"),
             External(path) => write!(f, "{path}"),
         }
     }
@@ -493,7 +493,7 @@ impl fmt::Debug for Target {
 
         match self {
             Noop => f.write_str("Noop"),
-            Internal(ident, path) => {
+            Internal(ident, path, _) => {
                 if path.is_root() {
                     write!(f, "Internal({ident})")
                 } else {
@@ -505,10 +505,13 @@ impl fmt::Debug for Target {
     }
 }
 
-impl TryFrom<ast::AssignmentTarget> for Target {
-    type Error = Error;
-
-    fn try_from(target: ast::AssignmentTarget) -> Result<Self, Error> {
+impl Target {
+    /// Converts an AST target, resolving the runtime slot of variables with
+    /// `slot`.
+    fn new(
+        target: ast::AssignmentTarget,
+        slot: &mut impl FnMut(&Ident) -> usize,
+    ) -> Result<Self, Error> {
         use Target::{External, Internal, Noop};
 
         let target = match target {
@@ -522,7 +525,10 @@ impl TryFrom<ast::AssignmentTarget> for Target {
                 let span = Span::new(target_span.start(), path_span.end());
 
                 match target {
-                    ast::QueryTarget::Internal(ident) => Internal(ident, path),
+                    ast::QueryTarget::Internal(ident) => {
+                        let slot = slot(&ident);
+                        Internal(ident, path, slot)
+                    }
                     ast::QueryTarget::External(prefix) => {
                         External(OwnedTargetPath { prefix, path })
                     }
@@ -536,7 +542,8 @@ impl TryFrom<ast::AssignmentTarget> for Target {
                 }
             }
             ast::AssignmentTarget::Internal(ident, path) => {
-                Internal(ident, path.unwrap_or_else(OwnedValuePath::root))
+                let slot = slot(&ident);
+                Internal(ident, path.unwrap_or_else(OwnedValuePath::root), slot)
             }
             ast::AssignmentTarget::External(path) => {
                 External(path.unwrap_or_else(OwnedTargetPath::event_root))

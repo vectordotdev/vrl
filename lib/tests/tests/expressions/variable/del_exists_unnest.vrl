@@ -1,0 +1,9 @@
+# result: { "deleted": 1, "exists_before": true, "exists_after": false, "missing": false, "rest": { "b": 2 }, "unnested": [{ "events": 1, "id": "x" }, { "events": 2, "id": "x" }] }
+x = { "foo": 1, "b": 2 }
+exists_before = exists(x.foo)
+deleted = del(x.foo)
+exists_after = exists(x.foo)
+missing = exists(x.nope)
+y = { "id": "x", "events": [1, 2] }
+unnested = unnest(y.events)
+{ "deleted": deleted, "exists_before": exists_before, "exists_after": exists_after, "missing": missing, "rest": x, "unnested": unnested }

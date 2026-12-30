@@ -1,0 +1,10 @@
+# result: { "for_each": "outer_k|outer_v", "map_values": "outer_v", "filter": "outer_k|outer_v" }
+k = "outer_k"
+v = "outer_v"
+for_each([1, 2]) -> |k, v| { k; v }
+after_for_each = k + "|" + v
+map_values({ "a": "b" }) -> |v| { v }
+after_map_values = v
+filter([1, 2]) -> |k, v| { k == 0 && v == 1 }
+after_filter = k + "|" + v
+{ "for_each": after_for_each, "map_values": after_map_values, "filter": after_filter }

@@ -699,7 +699,7 @@ mod tests {
 
                 Op {
                     lhs: Box::new(Literal::from(1).into()),
-                    rhs: Box::new(Variable::new(Span::default(), Ident::new("foo"), &state.local).unwrap().into()),
+                    rhs: Box::new(Variable::new(Span::default(), Ident::new("foo"), 0, &state.local).unwrap().into()),
                     opcode: Div,
                 }
             },

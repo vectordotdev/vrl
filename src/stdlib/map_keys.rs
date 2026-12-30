@@ -187,10 +187,11 @@ impl FunctionExpression for MapKeysFn {
         let value = self.value.resolve(ctx)?;
         let Closure {
             variables,
+            slots,
             block,
             block_type_def: _,
         } = &self.closure;
-        let runner = closure::Runner::new(variables, |ctx| block.resolve(ctx));
+        let runner = closure::Runner::with_slots(variables, slots, |ctx| block.resolve(ctx));
 
         map_keys(value, recursive, ctx, &runner)
     }

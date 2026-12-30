@@ -234,7 +234,7 @@ mod tests {
         );
 
         let mut ctx = FunctionCompileContext::new(Span::default(), CompileConfig::default());
-        let var = Variable::new((0, 0).into(), Ident::new("foo"), &state.local).unwrap();
+        let var = Variable::new((0, 0).into(), Ident::new("foo"), 0, &state.local).unwrap();
 
         let mut args = ArgumentList::default();
         args.insert("value", var.into());

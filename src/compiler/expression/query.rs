@@ -1,7 +1,6 @@
 use crate::compiler::{
     Context, Expression,
     expression::{Container, Resolved, Variable},
-    parser::ast::Ident,
     state::ExternalEnv,
     state::{TypeInfo, TypeState},
     type_def::Details,
@@ -63,14 +62,6 @@ impl Query {
     }
 
     #[must_use]
-    pub fn variable_ident(&self) -> Option<&Ident> {
-        match &self.target {
-            Target::Internal(v) => Some(v.ident()),
-            _ => None,
-        }
-    }
-
-    #[must_use]
     pub fn expression_target(&self) -> Option<&dyn Expression> {
         match &self.target {
             Target::FunctionCall(expr) => Some(expr),
@@ -119,7 +110,7 @@ impl Expression for Query {
             }
             Internal(variable) => ctx
                 .state()
-                .variable(variable.ident())
+                .slot(variable.slot(), variable.ident())
                 .unwrap_or(&Value::Null),
             FunctionCall(call) => {
                 owned_value = call.resolve(ctx)?;
@@ -232,6 +223,7 @@ mod tests {
         state::{LocalEnv, RuntimeState},
     };
     use crate::owned_value_path;
+    use crate::parser::ast::Ident;
 
     #[test]
     fn variable_query_returns_null_when_runtime_variable_is_missing() {
@@ -244,7 +236,7 @@ mod tests {
                 value: None,
             },
         );
-        let variable = Variable::new((0, 0).into(), ident, &local).unwrap();
+        let variable = Variable::new((0, 0).into(), ident, 0, &local).unwrap();
         let query = Query::new(Target::Internal(variable), owned_value_path!("field"));
         let mut state = RuntimeState::default();
         let mut target = Value::Null;
