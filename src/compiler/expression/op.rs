@@ -16,6 +16,9 @@ pub struct Op {
     pub(crate) lhs: Box<Expr>,
     pub(crate) rhs: Box<Expr>,
     pub(crate) opcode: ast::Opcode,
+    // Values of literal operands, built once so that comparisons can borrow them.
+    lhs_literal: Option<Value>,
+    rhs_literal: Option<Value>,
 }
 
 fn is_number(value: &Value) -> bool {
@@ -114,12 +117,106 @@ impl Op {
             });
         }
 
-        Ok(Op {
+        Ok(Op::from_parts(lhs, opcode, rhs))
+    }
+
+    fn from_parts(lhs: Expr, opcode: ast::Opcode, rhs: Expr) -> Self {
+        use ast::Opcode::{Eq, Ge, Gt, Le, Lt, Ne};
+
+        let is_comparison = matches!(opcode, Eq | Ne | Gt | Ge | Lt | Le);
+        let literal = |expr: &Expr| match expr {
+            Expr::Literal(literal) if is_comparison => Some(literal.to_value()),
+            _ => None,
+        };
+
+        Op {
+            lhs_literal: literal(&lhs),
+            rhs_literal: literal(&rhs),
             lhs: Box::new(lhs),
             rhs: Box::new(rhs),
             opcode,
-        })
+        }
     }
+
+    /// Resolves a comparison, borrowing the operands that only read a value
+    /// instead of copying them.
+    fn compare(&self, ctx: &mut Context) -> Resolved {
+        use ast::Opcode::{Eq, Ge, Gt, Le, Lt, Ne};
+
+        let lhs_value;
+        let rhs_value;
+        // The left operand is read first. Unless it is a literal, it is only
+        // borrowed when the right operand is a read too, since resolving the
+        // right operand could change it.
+        let (lhs, rhs) = match (is_read(&self.lhs), is_read(&self.rhs)) {
+            (true, true) => (
+                read(&self.lhs, self.lhs_literal.as_ref(), ctx),
+                read(&self.rhs, self.rhs_literal.as_ref(), ctx),
+            ),
+            (_, true) => {
+                lhs_value = self.lhs.resolve(ctx)?;
+                (&lhs_value, read(&self.rhs, self.rhs_literal.as_ref(), ctx))
+            }
+            _ => {
+                let lhs = if let Some(literal) = &self.lhs_literal {
+                    literal
+                } else {
+                    lhs_value = self.lhs.resolve(ctx)?;
+                    &lhs_value
+                };
+                rhs_value = self.rhs.resolve(ctx)?;
+                (lhs, &rhs_value)
+            }
+        };
+
+        match self.opcode {
+            Eq => Ok(lhs.eq_lossy(rhs).into()),
+            Ne => Ok((!lhs.eq_lossy(rhs)).into()),
+            Gt => lhs.try_gt(rhs),
+            Ge => lhs.try_ge(rhs),
+            Lt => lhs.try_lt(rhs),
+            Le => lhs.try_le(rhs),
+            _ => unreachable!("only comparisons are resolved here"),
+        }
+        .map_err(Into::into)
+    }
+}
+
+/// Returns whether `expr` only reads a value, without side effects.
+fn is_read(expr: &Expr) -> bool {
+    match expr {
+        Expr::Literal(_) | Expr::Variable(_) => true,
+        Expr::Query(query) => matches!(
+            query.target(),
+            expression::Target::External(_) | expression::Target::Internal(_)
+        ),
+        _ => false,
+    }
+}
+
+/// Borrows the value that `expr` reads, which must satisfy [`is_read`].
+///
+/// A missing value reads as null, as when the expression is resolved.
+fn read<'a>(expr: &'a Expr, literal: Option<&'a Value>, ctx: &'a Context) -> &'a Value {
+    static NULL: Value = Value::Null;
+
+    let value = match expr {
+        Expr::Literal(_) => literal,
+        Expr::Variable(variable) => ctx.state().variable(variable.ident()),
+        Expr::Query(query) => match query.target() {
+            expression::Target::External(_) => query
+                .external_path()
+                .and_then(|path| ctx.target().target_get(path).ok().flatten()),
+            expression::Target::Internal(variable) => ctx
+                .state()
+                .variable(variable.ident())
+                .and_then(|value| value.get(query.path())),
+            _ => unreachable!("not a read"),
+        },
+        _ => unreachable!("not a read"),
+    };
+
+    value.unwrap_or(&NULL)
 }
 
 impl Expression for Op {
@@ -150,6 +247,7 @@ impl Expression for Op {
                     v => v.try_and(self.rhs.resolve(ctx)?).map_err(Into::into),
                 };
             }
+            Eq | Ne | Gt | Ge | Lt | Le => return self.compare(ctx),
             _ => (),
         }
 
@@ -162,14 +260,8 @@ impl Expression for Op {
             Div => lhs.try_div(rhs),
             Add => lhs.try_add(rhs),
             Sub => lhs.try_sub(rhs),
-            Eq => Ok(lhs.eq_lossy(&rhs).into()),
-            Ne => Ok((!lhs.eq_lossy(&rhs)).into()),
-            Gt => lhs.try_gt(&rhs),
-            Ge => lhs.try_ge(&rhs),
-            Lt => lhs.try_lt(&rhs),
-            Le => lhs.try_le(&rhs),
             Merge => lhs.try_merge(rhs),
-            And | Or | Err => unreachable!(),
+            And | Or | Err | Eq | Ne | Gt | Ge | Lt | Le => unreachable!(),
         }
         .map_err(Into::into)
     }
@@ -534,11 +626,7 @@ mod tests {
             panic!("not a valid rhs expression: {rhs_debug}")
         };
 
-        Op {
-            lhs: Box::new(lhs.into()),
-            rhs: Box::new(rhs.into()),
-            opcode,
-        }
+        Op::from_parts(lhs.into(), opcode, rhs.into())
     }
 
     fn f(f: f64) -> NotNan<f64> {
@@ -682,11 +770,11 @@ mod tests {
         }
 
         divide_lhs_literal_wrong_rhs {
-            expr: |_| Op {
-                lhs: Box::new(Literal::from(true).into()),
-                rhs: Box::new(Literal::from(NotNan::new(1.0).unwrap()).into()),
-                opcode: Div,
-            },
+            expr: |_| Op::from_parts(
+                Literal::from(true).into(),
+                Div,
+                Literal::from(NotNan::new(1.0).unwrap()).into(),
+            ),
             want: TypeDef::float().fallible(),
         }
 
@@ -697,11 +785,11 @@ mod tests {
                     value: None,
                 });
 
-                Op {
-                    lhs: Box::new(Literal::from(1).into()),
-                    rhs: Box::new(Variable::new(Span::default(), Ident::new("foo"), &state.local).unwrap().into()),
-                    opcode: Div,
-                }
+                Op::from_parts(
+                    Literal::from(1).into(),
+                    Div,
+                    Variable::new(Span::default(), Ident::new("foo"), &state.local).unwrap().into(),
+                )
             },
             want: TypeDef::float().fallible(),
         }
@@ -862,82 +950,195 @@ mod tests {
         }
 
         error_or_rhs_infallible {
-            expr: |_| Op {
-                lhs: Box::new(Op {
-                    lhs: Box::new(Literal::from("foo").into()),
-                    rhs: Box::new(Literal::from(1).into()),
-                    opcode: Div,
-                }.into()),
-                rhs: Box::new(Literal::from(true).into()),
-                opcode: Err,
-            },
+            expr: |_| Op::from_parts(
+                Op::from_parts(Literal::from("foo").into(), Div, Literal::from(1).into()).into(),
+                Err,
+                Literal::from(true).into(),
+            ),
             want: TypeDef::float().or_boolean(),
         }
 
         error_or_fallible {
-            expr: |_| Op {
-                lhs: Box::new(Op {
-                    lhs: Box::new(Literal::from("foo").into()),
-                    rhs: Box::new(Literal::from(NotNan::new(0.0).unwrap()).into()),
-                    opcode: Div,
-                }.into()),
-                rhs: Box::new(Op {
-                    lhs: Box::new(Literal::from(true).into()),
-                    rhs: Box::new(Literal::from(NotNan::new(0.0).unwrap()).into()),
-                    opcode: Div,
-                }.into()),
-                opcode: Err,
-            },
+            expr: |_| Op::from_parts(
+                Op::from_parts(
+                    Literal::from("foo").into(),
+                    Div,
+                    Literal::from(NotNan::new(0.0).unwrap()).into(),
+                ).into(),
+                Err,
+                Op::from_parts(
+                    Literal::from(true).into(),
+                    Div,
+                    Literal::from(NotNan::new(0.0).unwrap()).into(),
+                ).into(),
+            ),
             want: TypeDef::float().fallible(),
         }
 
         error_or_nested_infallible {
-            expr: |_| Op {
-                lhs: Box::new(Op {
-                    lhs: Box::new(Literal::from("foo").into()),
-                    rhs: Box::new(Literal::from(1).into()),
-                    opcode: Div,
-                }.into()),
-                rhs: Box::new(Op {
-                    lhs: Box::new(Op {
-                        lhs: Box::new(Literal::from(true).into()),
-                        rhs: Box::new(Literal::from(1).into()),
-                        opcode: Div,
-                    }.into()),
-                    rhs: Box::new(Literal::from("foo").into()),
-                    opcode: Err,
-                }.into()),
-                opcode: Err,
-            },
+            expr: |_| Op::from_parts(
+                Op::from_parts(Literal::from("foo").into(), Div, Literal::from(1).into()).into(),
+                Err,
+                Op::from_parts(
+                    Op::from_parts(Literal::from(true).into(), Div, Literal::from(1).into()).into(),
+                    Err,
+                    Literal::from("foo").into(),
+                ).into(),
+            ),
             want: TypeDef::float().or_bytes(),
         }
 
         or_nullable {
-            expr: |_| Op {
-                lhs: Box::new(
-                    IfStatement {
-                        predicate: Predicate::new_unchecked(vec![Literal::from(true).into()]),
-                        if_block: Block::new_scoped(vec![Literal::from("string").into()]),
-                        else_block: None,
-                    }.into()),
-                rhs: Box::new(Literal::from("another string").into()),
-                opcode: Or,
-            },
+            expr: |_| Op::from_parts(
+                IfStatement {
+                    predicate: Predicate::new_unchecked(vec![Literal::from(true).into()]),
+                    if_block: Block::new_scoped(vec![Literal::from("string").into()]),
+                    else_block: None,
+                }.into(),
+                Or,
+                Literal::from("another string").into(),
+            ),
             want: TypeDef::bytes(),
         }
 
         or_not_nullable {
-            expr: |_| Op {
-                lhs: Box::new(
-                    IfStatement {
-                        predicate: Predicate::new_unchecked(vec![Literal::from(true).into()]),
-                        if_block: Block::new_scoped(vec![Literal::from("string").into()]),
-                        else_block:  Some(Block::new_scoped(vec![Literal::from(42).into()]))
-                }.into()),
-                rhs: Box::new(Literal::from("another string").into()),
-                opcode: Or,
-            },
+            expr: |_| Op::from_parts(
+                IfStatement {
+                    predicate: Predicate::new_unchecked(vec![Literal::from(true).into()]),
+                    if_block: Block::new_scoped(vec![Literal::from("string").into()]),
+                    else_block: Some(Block::new_scoped(vec![Literal::from(42).into()])),
+                }.into(),
+                Or,
+                Literal::from("another string").into(),
+            ),
             want: TypeDef::bytes().or_integer(),
         }
     ];
+
+    fn resolve_source(source: &str) -> std::result::Result<Value, String> {
+        use crate::compiler::TargetValue;
+        use crate::value::Secrets;
+        use serde_json::json;
+
+        let compilation = crate::compiler::compile(source, &crate::stdlib::all())
+            .unwrap_or_else(|error| panic!("failed to compile `{source}`: {error:?}"));
+        let mut target = TargetValue {
+            value: Value::from(json!({
+                "s": "foo",
+                "upper": "FOO",
+                "empty": "",
+                "i": 3,
+                "f": 3.0,
+                "b": true,
+                "nil": null,
+                "nested": { "a": { "b": "deep" } },
+                "arr": [1, 2, 3],
+            })),
+            metadata: Value::from(json!({ "m": { "k": 7 } })),
+            secrets: Secrets::new(),
+        };
+        crate::compiler::runtime::Runtime::default()
+            .resolve(
+                &mut target,
+                &compilation.program,
+                &crate::compiler::TimeZone::default(),
+            )
+            .map_err(|error| error.to_string())
+    }
+
+    #[test]
+    fn comparison_operands() {
+        let cases = [
+            // Event and metadata queries against literals.
+            (r#".s == "foo""#, true),
+            (r#".s != "foo""#, false),
+            (r#".empty != """#, false),
+            (r#".nested.a.b == "deep""#, true),
+            (".arr[1] == 2", true),
+            (r#"(.arr[-1] >= 3) ?? "error""#, true),
+            (r#"(%m.k > 6) ?? "error""#, true),
+            (r#"(%m.k <= 6) ?? "error""#, false),
+            // Missing values read as null.
+            (".missing == null", true),
+            (".missing != null", false),
+            (".nested.missing.x == null", true),
+            ("%missing == null", true),
+            (".nil == .missing", true),
+            // Variables, and paths into variables.
+            (r#"x = "foo"; x == .s"#, true),
+            ("x = .missing; x == null", true),
+            (r#"v = { "a": { "b": 3 } }; v.a.b >= 3"#, true),
+            (r#"v = { "a": { "b": 3 } }; v.a.c == null"#, true),
+            ("v = [1, 2]; v[0] < v[1]", true),
+            // Every literal kind, on each side.
+            (r#""foo" == .s"#, true),
+            (".i == 3", true),
+            ("3 == .i", true),
+            (".f == 3.0", true),
+            (".b == true", true),
+            (".nil == null", true),
+            ("null == .nil", true),
+            ("r'fo+' == r'fo+'", true),
+            ("t'2021-01-01T00:00:00Z' == t'2021-01-01T00:00:00Z'", true),
+            ("t'2021-01-01T00:00:00Z' < t'2022-01-01T00:00:00Z'", true),
+            // Lossy comparisons between integers and floats.
+            (".i == .f", true),
+            (".i == 3.0", true),
+            (r#"(.i < 3.5) ?? "error""#, true),
+            (r#"(2.5 < .i) ?? "error""#, true),
+            (r#"(.s < "goo") ?? "error""#, true),
+            // Computed operands.
+            ("upcase(string!(.s)) == .upper", true),
+            (".upper == upcase(string!(.s))", true),
+            (r#""FOO" == upcase(string!(.s))"#, true),
+            ("3.5 > length(array!(.arr))", true),
+            ("downcase(string!(.upper)) == upcase(string!(.s))", false),
+            (r#"(length(array!(.arr)) > .i) ?? "error""#, false),
+        ];
+
+        for (source, expected) in cases {
+            assert_eq!(
+                resolve_source(source),
+                Ok(Value::from(expected)),
+                "source: `{source}`"
+            );
+        }
+    }
+
+    #[test]
+    fn comparison_reads_lhs_before_rhs() {
+        let cases = [
+            // The left side must be read before the right side changes it.
+            (".i == (.i = 4)", false),
+            (".i = 3; .i < (.i = 4)", true),
+            ("x = 1; x == (x = 2)", false),
+            (r#"v = { "a": 1 }; v.a == (v.a = 2)"#, false),
+            // The right side is read after the left side changed it.
+            ("(.i = 4) == .i", true),
+            ("x = 1; (x = 2) == x", true),
+        ];
+
+        for (source, expected) in cases {
+            assert_eq!(
+                resolve_source(source),
+                Ok(Value::from(expected)),
+                "source: `{source}`"
+            );
+        }
+    }
+
+    #[test]
+    fn comparison_of_mismatched_operands_fails() {
+        for source in [
+            r#".s < .i ?? "error""#,
+            r#"x = .s; x >= .i ?? "error""#,
+            r#"upcase(string!(.s)) > .i ?? "error""#,
+        ] {
+            assert_eq!(
+                resolve_source(source),
+                Ok(Value::from("error")),
+                "source: `{source}`"
+            );
+        }
+    }
 }
