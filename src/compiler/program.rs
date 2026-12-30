@@ -44,6 +44,9 @@ impl Program {
     ///
     /// Returns an error if the program resulted in a runtime error.
     pub fn resolve(&self, ctx: &mut Context) -> Resolved {
+        // The state may have last run another program, with another slot
+        // numbering. A no-op when it's this program again.
+        ctx.state_mut().sync_slots(&self.slot_names);
         self.expressions.resolve(ctx)
     }
 }

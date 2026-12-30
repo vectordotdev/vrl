@@ -176,8 +176,6 @@ impl Runtime {
             }
         }
 
-        self.state.sync_slots(&program.slot_names);
-
         let mut ctx = match control {
             Some(control) => Context::new_with_control(target, &mut self.state, &timezone, control),
             None => Context::new(target, &mut self.state, &timezone),
@@ -463,9 +461,10 @@ mod execution_control_tests {
 
 #[cfg(all(test, feature = "stdlib"))]
 mod slot_tests {
-    use super::{Runtime, TimeZone};
-    use crate::compiler::state::TypeState;
+    use super::{Context, Runtime, TimeZone};
+    use crate::compiler::state::{RuntimeState, TypeState};
     use crate::compiler::{CompileConfig, Program, TargetValue, compile_with_state};
+    use crate::parser::ast::Ident;
     use crate::value::{ObjectMap, Secrets, Value};
 
     fn compile(source: &str, state: &TypeState) -> Program {
@@ -542,5 +541,26 @@ mod slot_tests {
         assert_eq!(resolve(&mut runtime, &program), Value::from(12));
         runtime.clear();
         assert_eq!(resolve(&mut runtime, &program), Value::from(12));
+    }
+
+    #[test]
+    fn program_resolve_shares_a_state_across_unrelated_programs() {
+        let first = compile("a = 1", &TypeState::default());
+        let second = compile("b = 2", &TypeState::default());
+        let mut target = TargetValue {
+            value: Value::Object(ObjectMap::default()),
+            metadata: Value::Null,
+            secrets: Secrets::new(),
+        };
+        let mut state = RuntimeState::default();
+        let timezone = TimeZone::default();
+
+        let mut ctx = Context::new(&mut target, &mut state, &timezone);
+        first.resolve(&mut ctx).expect("first program resolves");
+        ctx.state_mut().clear();
+        second.resolve(&mut ctx).expect("second program resolves");
+
+        assert_eq!(state.variable(&Ident::new("a")), None);
+        assert_eq!(state.variable(&Ident::new("b")), Some(&Value::from(2)));
     }
 }

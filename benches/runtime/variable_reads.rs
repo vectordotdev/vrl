@@ -153,6 +153,28 @@ pub fn many_locals(c: &mut Criterion) {
         &message_event,
     );
 
+    // Half of the declared locals set per event: 40 names declared, one
+    // branch sets 20. Unset slots still cost something on every run.
+    let flag_event = Value::from(json!({"message": "hello", "flag": true}));
+    let mut source = String::from("result = if .flag == true {\n");
+    for (prefix, close) in [("a", "} else {\n"), ("b", "}\n")] {
+        writeln!(source, "    {prefix}0 = string!(.message)").expect("write to string");
+        for i in 1..20 {
+            writeln!(source, "    {prefix}{i} = {prefix}{}", i - 1).expect("write to string");
+        }
+        writeln!(source, "    {prefix}19").expect("write to string");
+        source.push_str(close);
+    }
+    source.push_str("result");
+    bench_program(
+        c,
+        "variable_reads/half_used_locals",
+        &source,
+        &flag_event,
+        &Value::from("hello"),
+        &flag_event,
+    );
+
     // Closure parameters and outer variables written from the closure body.
     let items_event = Value::from(json!({"items": (1..=20).collect::<Vec<i64>>()}));
     bench_program(

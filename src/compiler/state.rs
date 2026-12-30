@@ -202,7 +202,8 @@ pub struct RuntimeState {
     values: Vec<Option<Value>>,
 
     /// The variable name of each slot. Empty for placeholder slots, created
-    /// when a slot is written before any name was attached to it.
+    /// when a slot is written before any name was attached to it. They never
+    /// hold a value.
     names: Vec<Ident>,
 
     /// The slot of each variable name.
@@ -253,24 +254,24 @@ impl RuntimeState {
                 self.push(ident.clone(), None);
             }
         } else {
-            // Unrelated numbering, e.g. an embedder reusing a `Runtime` for
-            // another program, or a state filled by name before the first
-            // run. Move values to the program's slots by name, and keep the
-            // names the program doesn't know after them so they stay readable
-            // by name. Placeholder slots never hold a value, drop them.
-            let mut old: HashMap<Ident, Option<Value>> = self
+            // Unrelated numbering, e.g. a state reused for another program,
+            // or filled by name before the first run. Move set values to the
+            // program's slots by name, and keep set variables the program
+            // doesn't know after them so they stay readable by name. Unset
+            // ones are dropped, so the table doesn't grow with every program.
+            let mut old: HashMap<Ident, Value> = self
                 .names
                 .drain(..)
                 .zip(self.values.drain(..))
-                .filter(|(ident, _)| !ident.is_empty())
+                .filter_map(|(ident, value)| Some((ident, value?)))
                 .collect();
             self.slots.clear();
             for ident in slot_names.iter() {
-                let value = old.remove(ident).flatten();
+                let value = old.remove(ident);
                 self.push(ident.clone(), value);
             }
             for (ident, value) in old {
-                self.push(ident, value);
+                self.push(ident, Some(value));
             }
         }
 
@@ -469,6 +470,18 @@ mod tests {
         // Names unknown to the program stay readable by name.
         assert_eq!(state.variable(&ident("a")), Some(&Value::from(1)));
         assert_eq!(state.variable(&ident("b")), None);
+    }
+
+    #[test]
+    fn sync_with_other_table_drops_unset_variables() {
+        let mut state = RuntimeState::default();
+        for name in ["a", "b", "c"] {
+            state.sync_slots(&names(&[name]));
+            state.set_slot(0, &ident(name), Value::from(1));
+            state.clear();
+        }
+
+        assert_eq!(state.names, vec![ident("c")]);
     }
 
     #[test]
