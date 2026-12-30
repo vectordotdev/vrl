@@ -159,6 +159,7 @@ pub fn comparisons(c: &mut Criterion) {
         "host": "web-01.example.com",
         "hostname": "web-01.example.com",
         "status": "warning",
+        "level": "WARNING",
         "severity": 21,
         "duration": 1.5,
     }));
@@ -182,6 +183,21 @@ pub fn comparisons(c: &mut Criterion) {
         (
             "computed_eq_literal",
             r#"downcase(string!(.status)) == "warning""#,
+            true,
+        ),
+        (
+            "literal_eq_computed",
+            r#""warning" == downcase(string!(.status))"#,
+            true,
+        ),
+        (
+            "event_eq_computed",
+            ".status == downcase(string!(.level))",
+            true,
+        ),
+        (
+            "computed_eq_computed",
+            "upcase(string!(.host)) == upcase(string!(.hostname))",
             true,
         ),
         (
