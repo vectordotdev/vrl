@@ -1,5 +1,6 @@
 use crate::path::PathPrefix;
 use crate::value::{Kind, Value};
+use indexmap::IndexMap;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -187,25 +188,19 @@ impl ExternalEnv {
 
 /// The state used at runtime to track changes as they happen.
 ///
-/// Variables are stored in a vector indexed by the slot the compiler assigned
-/// to each variable name (see `Program::slot_names`), so compiled expressions
-/// read and write them without hashing. A name to slot map is kept for callers
-/// that only know the variable name (embedders, tests, closures built outside
-/// the compiler).
+/// Variables are stored in slot order: the compiler assigns each variable name
+/// a slot (see `Program::slot_names`), so compiled expressions read and write
+/// them by position without hashing. Callers that only know the variable name
+/// (embedders, tests, closures built outside the compiler) look it up by name.
 #[allow(clippy::module_name_repetitions)]
 #[derive(Debug, Default)]
 pub struct RuntimeState {
-    /// The [`Value`] stored in each slot.
+    /// The value of each variable, by name. A variable's position is its
+    /// slot, so entries are never removed, only unset.
     ///
     /// `None` means the variable is unset, which differs from being set to
     /// `null`: closures restore outer variables to exactly this state.
-    values: Vec<Option<Value>>,
-
-    /// The variable name of each slot.
-    names: Vec<Ident>,
-
-    /// The slot of each variable name.
-    slots: HashMap<Ident, usize>,
+    variables: IndexMap<Ident, Option<Value>>,
 
     /// The slot table of the last program this state was synced with, to skip
     /// syncing again when running the same program.
@@ -216,13 +211,13 @@ impl RuntimeState {
     /// Returns `true` if no variable is set.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.values.iter().all(Option::is_none)
+        self.variables.values().all(Option::is_none)
     }
 
     /// Unsets every variable, keeping the slots (and their allocation) for the
     /// next run.
     pub fn clear(&mut self) {
-        self.values.fill(None);
+        self.variables.values_mut().for_each(|value| *value = None);
     }
 
     /// Adopts the slot numbering of a program before running it.
@@ -237,10 +232,10 @@ impl RuntimeState {
             return;
         }
 
-        let is_prefix = self.names.len() <= slot_names.len()
+        let is_prefix = self.variables.len() <= slot_names.len()
             && self
-                .names
-                .iter()
+                .variables
+                .keys()
                 .zip(slot_names.iter())
                 .all(|(a, b)| a == b);
 
@@ -248,8 +243,8 @@ impl RuntimeState {
             // The program extends the current numbering, e.g. the next REPL
             // line, compiled from the previous line's type state. Existing
             // values stay where they are, new slots start unset.
-            for ident in &slot_names[self.names.len()..] {
-                self.push(ident.clone(), None);
+            for ident in &slot_names[self.variables.len()..] {
+                self.variables.insert(ident.clone(), None);
             }
         } else {
             // Unrelated numbering, e.g. a state reused for another program,
@@ -257,43 +252,28 @@ impl RuntimeState {
             // program's slots by name, and keep set variables the program
             // doesn't know after them so they stay readable by name. Unset
             // ones are dropped, so the table doesn't grow with every program.
-            let mut old: HashMap<Ident, Value> = self
-                .names
-                .drain(..)
-                .zip(self.values.drain(..))
+            let mut old: IndexMap<Ident, Value> = std::mem::take(&mut self.variables)
+                .into_iter()
                 .filter_map(|(ident, value)| Some((ident, value?)))
                 .collect();
-            self.slots.clear();
+            self.variables.reserve(slot_names.len() + old.len());
             for ident in slot_names.iter() {
-                let value = old.remove(ident);
-                self.push(ident.clone(), value);
+                let value = old.swap_remove(ident);
+                self.variables.insert(ident.clone(), value);
             }
-            for (ident, value) in old {
-                self.push(ident, Some(value));
-            }
+            self.variables
+                .extend(old.into_iter().map(|(ident, value)| (ident, Some(value))));
         }
 
         self.synced = Some(Arc::clone(slot_names));
     }
 
-    /// Adds a slot for `ident` after the existing ones.
-    fn push(&mut self, ident: Ident, value: Option<Value>) -> usize {
-        let slot = self.names.len();
-        self.slots.insert(ident.clone(), slot);
-        self.names.push(ident);
-        self.values.push(value);
-        slot
-    }
-
-    fn slot_of(&self, ident: &Ident) -> Option<usize> {
-        self.slots.get(ident).copied()
-    }
-
-    fn slot_or_insert(&mut self, ident: &Ident) -> usize {
-        match self.slot_of(ident) {
-            Some(slot) => slot,
-            None => self.push(ident.clone(), None),
+    /// Returns the value of a variable, adding an unset slot for it if needed.
+    fn entry(&mut self, ident: &Ident) -> &mut Option<Value> {
+        if let Some(slot) = self.variables.get_index_of(ident) {
+            return &mut self.variables[slot];
         }
+        self.variables.entry(ident.clone()).or_default()
     }
 
     // ---- slot access, used by compiled expressions ----
@@ -306,28 +286,23 @@ impl RuntimeState {
     #[inline]
     #[must_use]
     pub(crate) fn slot(&self, slot: usize, ident: &Ident) -> Option<&Value> {
-        debug_assert!(
-            self.names.get(slot).is_none_or(|name| name == ident),
-            "slot {slot} name mismatch"
-        );
-        self.values.get(slot).and_then(Option::as_ref)
+        let (name, value) = self.variables.get_index(slot)?;
+        debug_assert_eq!(name, ident, "slot {slot} name mismatch");
+        value.as_ref()
     }
 
     /// Returns the value of the variable in `slot` mutably, `None` if unset.
     #[inline]
     pub(crate) fn slot_mut(&mut self, slot: usize, ident: &Ident) -> Option<&mut Value> {
-        debug_assert!(
-            self.names.get(slot).is_none_or(|name| name == ident),
-            "slot {slot} name mismatch"
-        );
-        self.values.get_mut(slot).and_then(Option::as_mut)
+        let (name, value) = self.variables.get_index_mut(slot)?;
+        debug_assert_eq!(name, ident, "slot {slot} name mismatch");
+        value.as_mut()
     }
 
     /// Sets the variable in `slot`.
     #[inline]
     pub(crate) fn set_slot(&mut self, slot: usize, ident: &Ident, value: Value) {
-        debug_assert_eq!(&self.names[slot], ident, "slot {slot} name mismatch");
-        self.values[slot] = Some(value);
+        *self.slot_entry(slot, ident) = Some(value);
     }
 
     /// Replaces the content of `slot` (`None` unsets it), returning the
@@ -339,8 +314,18 @@ impl RuntimeState {
         ident: &Ident,
         value: Option<Value>,
     ) -> Option<Value> {
-        debug_assert_eq!(&self.names[slot], ident, "slot {slot} name mismatch");
-        std::mem::replace(&mut self.values[slot], value)
+        std::mem::replace(self.slot_entry(slot, ident), value)
+    }
+
+    #[inline]
+    fn slot_entry(&mut self, slot: usize, ident: &Ident) -> &mut Option<Value> {
+        debug_assert!(
+            self.variables
+                .get_index(slot)
+                .is_none_or(|(name, _)| name == ident),
+            "slot {slot} name mismatch"
+        );
+        &mut self.variables[slot]
     }
 
     // ---- name access, one hash lookup to find the slot ----
@@ -348,43 +333,33 @@ impl RuntimeState {
     /// Returns the value of a variable, `None` if unset.
     #[must_use]
     pub fn variable(&self, ident: &Ident) -> Option<&Value> {
-        self.slot_of(ident)
-            .and_then(|slot| self.values[slot].as_ref())
+        self.variables.get(ident).and_then(Option::as_ref)
     }
 
     /// Returns the value of a variable mutably, `None` if unset.
     pub fn variable_mut(&mut self, ident: &Ident) -> Option<&mut Value> {
-        self.slot_of(ident)
-            .and_then(|slot| self.values[slot].as_mut())
+        self.variables.get_mut(ident).and_then(Option::as_mut)
     }
 
     /// Sets a variable, adding a slot for it if needed.
     #[cfg(test)]
     pub(crate) fn insert_variable(&mut self, ident: Ident, value: Value) {
-        match self.slot_of(&ident) {
-            Some(slot) => self.values[slot] = Some(value),
-            None => {
-                self.push(ident, Some(value));
-            }
-        }
+        self.variables.insert(ident, Some(value));
     }
 
     /// Unsets a variable, returning its value.
     pub(crate) fn remove_variable(&mut self, ident: &Ident) -> Option<Value> {
-        self.slot_of(ident)
-            .and_then(|slot| self.values[slot].take())
+        self.variables.get_mut(ident).and_then(Option::take)
     }
 
     /// Sets a variable, returning its previous value.
     pub(crate) fn swap_variable(&mut self, ident: &Ident, value: Value) -> Option<Value> {
-        let slot = self.slot_or_insert(ident);
-        self.values[slot].replace(value)
+        self.entry(ident).replace(value)
     }
 
     /// Sets a variable, adding a slot for it if needed.
     pub(crate) fn set_or_insert_variable(&mut self, ident: &Ident, value: Value) {
-        let slot = self.slot_or_insert(ident);
-        self.values[slot] = Some(value);
+        *self.entry(ident) = Some(value);
     }
 }
 
@@ -400,6 +375,10 @@ mod tests {
         names.iter().map(|name| ident(name)).collect()
     }
 
+    fn slot_names(state: &RuntimeState) -> Vec<Ident> {
+        state.variables.keys().cloned().collect()
+    }
+
     #[test]
     fn sync_with_same_table_is_a_noop() {
         let table = names(&["a", "b"]);
@@ -410,7 +389,7 @@ mod tests {
         state.sync_slots(&table);
 
         assert_eq!(state.slot(1, &ident("b")), Some(&Value::from(2)));
-        assert_eq!(state.names, table.to_vec());
+        assert_eq!(slot_names(&state), table.to_vec());
     }
 
     #[test]
@@ -453,7 +432,7 @@ mod tests {
             state.clear();
         }
 
-        assert_eq!(state.names, vec![ident("c")]);
+        assert_eq!(slot_names(&state), vec![ident("c")]);
     }
 
     #[test]
@@ -487,7 +466,7 @@ mod tests {
 
         assert!(state.is_empty());
         assert_eq!(state.variable(&ident("b")), None);
-        assert_eq!(state.names.len(), 2);
+        assert_eq!(state.variables.len(), 2);
     }
 
     #[test]
