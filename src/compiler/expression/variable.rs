@@ -34,15 +34,16 @@ impl Variable {
     pub fn ident(&self) -> &Ident {
         &self.ident
     }
+
+    /// Borrows the value of the variable, if it is set.
+    pub(crate) fn get<'a>(&self, ctx: &'a Context) -> Option<&'a Value> {
+        ctx.state().variable(&self.ident)
+    }
 }
 
 impl Expression for Variable {
     fn resolve(&self, ctx: &mut Context) -> Resolved {
-        Ok(ctx
-            .state()
-            .variable(&self.ident)
-            .cloned()
-            .unwrap_or(Value::Null))
+        Ok(self.get(ctx).cloned().unwrap_or(Value::Null))
     }
 
     fn resolve_constant(&self, state: &TypeState) -> Option<Value> {

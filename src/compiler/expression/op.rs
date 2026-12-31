@@ -4,7 +4,7 @@ use crate::compiler::codes;
 use crate::compiler::state::{TypeInfo, TypeState};
 use crate::compiler::{
     Context, Expression, ExpressionError, TypeDef,
-    expression::{self, Expr, Resolved},
+    expression::{self, Expr, Literal, Resolved},
     parser::{Node, ast},
     value::ValueError,
 };
@@ -13,12 +13,88 @@ use crate::value::Value;
 
 #[derive(Clone, PartialEq)]
 pub struct Op {
-    pub(crate) lhs: Box<Expr>,
-    pub(crate) rhs: Box<Expr>,
+    pub(crate) lhs: Operand,
+    pub(crate) rhs: Operand,
     pub(crate) opcode: ast::Opcode,
-    // Values of literal operands, built once so that comparisons can borrow them.
-    lhs_literal: Option<Value>,
-    rhs_literal: Option<Value>,
+}
+
+/// An operand, classified once at compile time so that comparisons know which
+/// values they can borrow.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Operand {
+    /// A literal, with its value built once.
+    Literal(Literal, Value),
+    /// A variable, or a path into the event, metadata or a variable.
+    Read(Box<Expr>),
+    /// Anything else, resolved into a new value.
+    Computed(Box<Expr>),
+}
+
+impl Operand {
+    fn new(expr: Expr) -> Self {
+        match expr {
+            Expr::Literal(literal) => {
+                let value = literal.to_value();
+                Operand::Literal(literal, value)
+            }
+            Expr::Variable(_) => Operand::Read(Box::new(expr)),
+            Expr::Query(ref query) if query.is_read() => Operand::Read(Box::new(expr)),
+            expr => Operand::Computed(Box::new(expr)),
+        }
+    }
+
+    /// Borrows the value of a literal or a read. A missing value reads as null,
+    /// as when the operand is resolved.
+    fn read<'a>(&'a self, ctx: &'a Context) -> &'a Value {
+        static NULL: Value = Value::Null;
+
+        match self {
+            Operand::Literal(_, value) => value,
+            Operand::Read(expr) => match &**expr {
+                Expr::Variable(variable) => variable.get(ctx),
+                Expr::Query(query) => query.get(ctx),
+                _ => unreachable!("not a read"),
+            }
+            .unwrap_or(&NULL),
+            Operand::Computed(_) => unreachable!("computed operands are resolved"),
+        }
+    }
+}
+
+impl Expression for Operand {
+    fn resolve(&self, ctx: &mut Context) -> Resolved {
+        match self {
+            Operand::Literal(_, value) => {
+                // Same checkpoint as resolving the literal expression.
+                ctx.checkpoint()?;
+                Ok(value.clone())
+            }
+            Operand::Read(expr) | Operand::Computed(expr) => expr.resolve(ctx),
+        }
+    }
+
+    fn resolve_constant(&self, state: &TypeState) -> Option<Value> {
+        match self {
+            Operand::Literal(_, value) => Some(value.clone()),
+            Operand::Read(expr) | Operand::Computed(expr) => expr.resolve_constant(state),
+        }
+    }
+
+    fn type_info(&self, state: &TypeState) -> TypeInfo {
+        match self {
+            Operand::Literal(literal, _) => literal.type_info(state),
+            Operand::Read(expr) | Operand::Computed(expr) => expr.type_info(state),
+        }
+    }
+}
+
+impl fmt::Display for Operand {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Operand::Literal(literal, _) => literal.fmt(f),
+            Operand::Read(expr) | Operand::Computed(expr) => expr.fmt(f),
+        }
+    }
 }
 
 fn is_number(value: &Value) -> bool {
@@ -121,19 +197,9 @@ impl Op {
     }
 
     fn from_parts(lhs: Expr, opcode: ast::Opcode, rhs: Expr) -> Self {
-        use ast::Opcode::{Eq, Ge, Gt, Le, Lt, Ne};
-
-        let is_comparison = matches!(opcode, Eq | Ne | Gt | Ge | Lt | Le);
-        let literal = |expr: &Expr| match expr {
-            Expr::Literal(literal) if is_comparison => Some(literal.to_value()),
-            _ => None,
-        };
-
         Op {
-            lhs_literal: literal(&lhs),
-            rhs_literal: literal(&rhs),
-            lhs: Box::new(lhs),
-            rhs: Box::new(rhs),
+            lhs: Operand::new(lhs),
+            rhs: Operand::new(rhs),
             opcode,
         }
     }
@@ -145,28 +211,23 @@ impl Op {
 
         let lhs_value;
         let rhs_value;
-        // The left operand is read first. Unless it is a literal, it is only
-        // borrowed when the right operand is a read too, since resolving the
-        // right operand could change it.
-        let (lhs, rhs) = match (is_read(&self.lhs), is_read(&self.rhs)) {
-            (true, true) => (
-                read(&self.lhs, self.lhs_literal.as_ref(), ctx),
-                read(&self.rhs, self.rhs_literal.as_ref(), ctx),
-            ),
-            (_, true) => {
-                lhs_value = self.lhs.resolve(ctx)?;
-                (&lhs_value, read(&self.rhs, self.rhs_literal.as_ref(), ctx))
-            }
-            _ => {
-                let lhs = if let Some(literal) = &self.lhs_literal {
-                    literal
-                } else {
-                    lhs_value = self.lhs.resolve(ctx)?;
-                    &lhs_value
-                };
-                rhs_value = self.rhs.resolve(ctx)?;
+        // The left operand is read first. Unless it is a literal, it is copied
+        // before a computed right operand runs, since that could change it.
+        let (lhs, rhs) = match (&self.lhs, &self.rhs) {
+            (Operand::Literal(_, lhs), Operand::Computed(rhs)) => {
+                rhs_value = rhs.resolve(ctx)?;
                 (lhs, &rhs_value)
             }
+            (lhs, Operand::Computed(rhs)) => {
+                lhs_value = lhs.resolve(ctx)?;
+                rhs_value = rhs.resolve(ctx)?;
+                (&lhs_value, &rhs_value)
+            }
+            (Operand::Computed(lhs), rhs) => {
+                lhs_value = lhs.resolve(ctx)?;
+                (&lhs_value, rhs.read(ctx))
+            }
+            (lhs, rhs) => (lhs.read(ctx), rhs.read(ctx)),
         };
 
         match self.opcode {
@@ -180,43 +241,6 @@ impl Op {
         }
         .map_err(Into::into)
     }
-}
-
-/// Returns whether `expr` only reads a value, without side effects.
-fn is_read(expr: &Expr) -> bool {
-    match expr {
-        Expr::Literal(_) | Expr::Variable(_) => true,
-        Expr::Query(query) => matches!(
-            query.target(),
-            expression::Target::External(_) | expression::Target::Internal(_)
-        ),
-        _ => false,
-    }
-}
-
-/// Borrows the value that `expr` reads, which must satisfy [`is_read`].
-///
-/// A missing value reads as null, as when the expression is resolved.
-fn read<'a>(expr: &'a Expr, literal: Option<&'a Value>, ctx: &'a Context) -> &'a Value {
-    static NULL: Value = Value::Null;
-
-    let value = match expr {
-        Expr::Literal(_) => literal,
-        Expr::Variable(variable) => ctx.state().variable(variable.ident()),
-        Expr::Query(query) => match query.target() {
-            expression::Target::External(_) => query
-                .external_path()
-                .and_then(|path| ctx.target().target_get(path).ok().flatten()),
-            expression::Target::Internal(variable) => ctx
-                .state()
-                .variable(variable.ident())
-                .and_then(|value| value.get(query.path())),
-            _ => unreachable!("not a read"),
-        },
-        _ => unreachable!("not a read"),
-    };
-
-    value.unwrap_or(&NULL)
 }
 
 impl Expression for Op {

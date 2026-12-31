@@ -1,3 +1,3 @@
-Comparisons (`==`, `!=`, `<`, `<=`, `>`, `>=`) run faster when their operands are literals, local variables, or event, metadata, or variable paths: the values are now compared in place instead of being copied first.
+Comparisons (`==`, `!=`, `<`, `<=`, `>`, `>=`) no longer copy operands that are literals, local variables, or event, metadata, or variable paths, which makes them faster, especially on strings, arrays, and objects. Comparisons between computed values, such as function results, are unchanged.
 
 authors: dd-sebastien-lb
