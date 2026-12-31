@@ -153,6 +153,7 @@ fn run(opts: &Opts, stdlib_functions: Vec<Box<dyn Function>>) -> Result<(), Erro
             eprintln!("{warnings}");
         }
 
+        let mut runtime = Runtime::new(RuntimeState::default());
         for mut object in objects {
             let mut metadata = Value::Object(ObjectMap::new());
             let mut secrets = Secrets::new();
@@ -161,10 +162,10 @@ fn run(opts: &Opts, stdlib_functions: Vec<Box<dyn Function>>) -> Result<(), Erro
                 metadata: &mut metadata,
                 secrets: &mut secrets,
             };
-            let state = RuntimeState::default();
-            let runtime = Runtime::new(state);
-
-            let result = execute(&mut target, &program, tz, runtime, opts.runtime).map(|v| {
+            // Reuse the runtime and its slots, but don't leak variables
+            // between events.
+            runtime.clear();
+            let result = execute(&mut target, &program, tz, &mut runtime, opts.runtime).map(|v| {
                 if opts.print_object {
                     object.to_string()
                 } else {
@@ -211,7 +212,7 @@ fn execute(
     object: &mut impl Target,
     program: &Program,
     timezone: TimeZone,
-    mut runtime: Runtime,
+    runtime: &mut Runtime,
     vrl_runtime: VrlRuntime,
 ) -> Result<Value, Error> {
     match vrl_runtime {

@@ -1,3 +1,6 @@
+use std::sync::Arc;
+
+use crate::parser::ast::Ident;
 use crate::path::OwnedTargetPath;
 
 use super::state::{TypeInfo, TypeState};
@@ -9,6 +12,8 @@ pub struct Program {
     pub(crate) initial_state: TypeState,
     pub(crate) expressions: Block,
     pub(crate) info: ProgramInfo,
+    /// Variable name of each runtime slot.
+    pub(crate) slot_names: Arc<[Ident]>,
 }
 
 impl Program {
@@ -21,7 +26,9 @@ impl Program {
     /// Retrieves the state of the type system after the program runs.
     #[must_use]
     pub fn final_type_info(&self) -> TypeInfo {
-        self.expressions.type_info(&self.initial_state)
+        let mut info = self.expressions.type_info(&self.initial_state);
+        info.state.local.slot_names = Arc::clone(&self.slot_names);
+        info
     }
 
     /// Get detailed information about the program, as collected by the VRL
@@ -37,6 +44,9 @@ impl Program {
     ///
     /// Returns an error if the program resulted in a runtime error.
     pub fn resolve(&self, ctx: &mut Context) -> Resolved {
+        // The state may have last run another program, with another slot
+        // numbering. A no-op when it's this program again.
+        ctx.state_mut().sync_slots(&self.slot_names);
         self.expressions.resolve(ctx)
     }
 }

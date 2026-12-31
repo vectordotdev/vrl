@@ -180,10 +180,11 @@ impl FunctionExpression for ForEachFn {
         let value = self.value.resolve(ctx)?;
         let Closure {
             variables,
+            slots,
             block,
             block_type_def: _,
         } = &self.closure;
-        let runner = closure::Runner::new(variables, |ctx| block.resolve(ctx));
+        let runner = closure::Runner::with_slots(variables, slots, |ctx| block.resolve(ctx));
 
         for_each(value, ctx, &runner)
     }

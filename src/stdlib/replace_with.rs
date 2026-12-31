@@ -301,10 +301,13 @@ impl FunctionExpression for ReplaceWithFn {
             .count
             .map_resolve_with_default(ctx, || DEFAULT_COUNT.clone())?;
         let Closure {
-            variables, block, ..
+            variables,
+            slots,
+            block,
+            ..
         } = &self.closure;
 
-        let runner = closure::Runner::new(variables, |ctx| block.resolve(ctx));
+        let runner = closure::Runner::with_slots(variables, slots, |ctx| block.resolve(ctx));
 
         replace_with(value, pattern, count, ctx, &runner)
     }

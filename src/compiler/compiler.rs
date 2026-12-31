@@ -1,3 +1,5 @@
+use indexmap::IndexSet;
+
 use crate::compiler::expression::ExpressionError;
 use crate::compiler::expression::function_call::FunctionCallError;
 use crate::compiler::{
@@ -11,7 +13,7 @@ use crate::compiler::{
     program::ProgramInfo,
 };
 use crate::diagnostic::{DiagnosticList, DiagnosticMessage};
-use crate::parser::ast::{self, Node, QueryTarget};
+use crate::parser::ast::{self, Ident, Node, QueryTarget};
 use crate::path::PathPrefix;
 use crate::path::{OwnedTargetPath, OwnedValuePath};
 use crate::prelude::expression;
@@ -63,6 +65,37 @@ pub struct Compiler<'a> {
 
     config: CompileConfig,
     in_breakable_context: bool,
+
+    /// Runtime slot of each variable name seen so far.
+    slots: SlotTable,
+}
+
+/// Assigns a runtime slot to each distinct variable name of a program.
+///
+/// The runtime keeps one flat set of variables shared by every scope and
+/// closure, so one slot per name keeps today's semantics (closure parameters
+/// shadow and then restore outer variables of the same name).
+///
+/// It lives in the compiler rather than in [`TypeState`] because the compiler
+/// clones, rolls back and merges type states around blocks, branches and
+/// closures, which would lose slots assigned inside them. It only grows, and a
+/// name's position in the set is its slot.
+struct SlotTable(IndexSet<Ident>);
+
+impl SlotTable {
+    /// Starts from an existing numbering, e.g. the previous REPL line.
+    fn new(names: &[Ident]) -> Self {
+        Self(names.iter().cloned().collect())
+    }
+
+    /// Returns the slot of a variable name, assigning the next free one the
+    /// first time the name is seen.
+    fn slot(&mut self, ident: &Ident) -> usize {
+        match self.0.get_index_of(ident) {
+            Some(slot) => slot,
+            None => self.0.insert_full(ident.clone()).0,
+        }
+    }
 }
 
 // TODO: The diagnostic related code is in dire need of refactoring.
@@ -136,6 +169,7 @@ impl<'a> Compiler<'a> {
             pending_fallibilities: vec![],
             config,
             in_breakable_context: false,
+            slots: SlotTable::new(&state.local.slot_names),
         };
         let expressions = compiler.compile_root_exprs(ast, &mut state);
 
@@ -161,6 +195,7 @@ impl<'a> Compiler<'a> {
                     target_assignments: compiler.external_assignments,
                 },
                 initial_state,
+                slot_names: compiler.slots.0.into_iter().collect(),
             },
             warnings: warnings.into(),
             config: compiler.config,
@@ -616,7 +651,10 @@ impl<'a> Compiler<'a> {
         // was produced by *this* assignment's RHS — i.e. the first entry past
         // the snapshot. Anything before that belongs to an earlier expression.
         let rhs_fallibility = self.pending_fallibilities.get(pre_assignment_pending);
-        let assignment_result = Assignment::new(node, state, rhs_fallibility, &self.config);
+        let assignment_result =
+            Assignment::new(node, state, rhs_fallibility, &self.config, &mut |ident| {
+                self.slots.slot(ident)
+            });
 
         let assignment = match assignment_result {
             Ok(a) => a,
@@ -742,6 +780,18 @@ impl<'a> Compiler<'a> {
             None => (None, None),
         };
 
+        // Wildcard parameters (`_`, parsed as an empty name) are never bound,
+        // so they get no slot.
+        let closure_slots: Vec<Option<usize>> = closure_variables
+            .as_ref()
+            .map(|variables| {
+                variables
+                    .iter()
+                    .map(|ident| (!ident.is_empty()).then(|| self.slots.slot(ident)))
+                    .collect()
+            })
+            .unwrap_or_default();
+
         // Keep track of the known scope *before* we compile the closure.
         //
         // This allows us to revert to any known state that the closure
@@ -807,6 +857,7 @@ impl<'a> Compiler<'a> {
                         block,
                         local_snapshot,
                         &mut self.config,
+                        closure_slots,
                     )
                     .map_err(|err| self.diagnostics.push(Box::new(err)))
                     .ok()
@@ -858,7 +909,8 @@ impl<'a> Compiler<'a> {
             return None;
         }
 
-        Variable::new(span, ident, &state.local)
+        let slot = self.slots.slot(&ident);
+        Variable::new(span, ident, slot, &state.local)
             .map_err(|err| self.diagnostics.push(Box::new(err)))
             .ok()
     }
@@ -1061,5 +1113,54 @@ mod tests {
                 .clone();
             assert_eq!(queries, vec![tags.clone()], "{source}");
         }
+    }
+
+    fn slot_names(source: &str) -> Vec<String> {
+        crate::compiler::compile(source, &crate::stdlib::all())
+            .unwrap()
+            .program
+            .slot_names
+            .iter()
+            .map(ToString::to_string)
+            .collect()
+    }
+
+    #[test]
+    fn same_variable_name_gets_one_slot_across_scopes() {
+        let source = r"
+            x = 1
+            if true { x = 2; y = x }
+            { y = 3; x = y }
+            x
+        ";
+        assert_eq!(slot_names(source), ["x", "y"]);
+    }
+
+    #[test]
+    fn closure_parameters_get_slots() {
+        let source = r"
+            for_each([1]) -> |index, value| { inner = index + value }
+            map_values({}) -> |value| { value }
+        ";
+        assert_eq!(slot_names(source), ["index", "value", "inner"]);
+    }
+
+    #[test]
+    fn wildcard_closure_parameters_get_no_slot() {
+        let source = r"
+            for_each([1]) -> |_, value| { value }
+        ";
+        assert_eq!(slot_names(source), ["value"]);
+    }
+
+    #[test]
+    fn variables_get_slots_in_order_of_appearance() {
+        let source = r"
+            b = 1
+            a = b
+            .x, err = to_int(.y)
+            c = a
+        ";
+        assert_eq!(slot_names(source), ["b", "a", "err", "c"]);
     }
 }

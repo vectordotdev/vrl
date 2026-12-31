@@ -1,0 +1,13 @@
+# result: { "count": 3, "last": 3, "keys": "abc" }
+count = 0
+last = null
+for_each([1, 2, 3]) -> |_index, value| {
+  count = count + 1
+  last = value
+}
+keys = ""
+map_keys({ "a": 1, "b": 2, "c": 3 }) -> |key| {
+  keys = keys + key
+  key
+}
+{ "count": count, "last": last, "keys": keys }

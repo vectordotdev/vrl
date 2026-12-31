@@ -458,3 +458,109 @@ mod execution_control_tests {
         assert_eq!(result, Ok(Value::from(2)));
     }
 }
+
+#[cfg(all(test, feature = "stdlib"))]
+mod slot_tests {
+    use super::{Context, Runtime, TimeZone};
+    use crate::compiler::state::{RuntimeState, TypeState};
+    use crate::compiler::{CompileConfig, Program, TargetValue, compile_with_state};
+    use crate::parser::ast::Ident;
+    use crate::value::{ObjectMap, Secrets, Value};
+
+    fn compile(source: &str, state: &TypeState) -> Program {
+        compile_with_state(
+            source,
+            &crate::stdlib::all(),
+            state,
+            CompileConfig::default(),
+        )
+        .expect("program should compile")
+        .program
+    }
+
+    fn resolve(runtime: &mut Runtime, program: &Program) -> Value {
+        let mut target = TargetValue {
+            value: Value::Object(ObjectMap::default()),
+            metadata: Value::Null,
+            secrets: Secrets::new(),
+        };
+        runtime
+            .resolve(&mut target, program, &TimeZone::default())
+            .expect("program should resolve")
+    }
+
+    #[test]
+    fn variables_persist_across_repl_lines() {
+        let mut runtime = Runtime::default();
+
+        let first = compile("a = 1; b = 2", &TypeState::default());
+        resolve(&mut runtime, &first);
+
+        // The next line starts from the previous line's type state, like the REPL.
+        let state = first.final_type_info().state;
+        let second = compile("c = a + b; c", &state);
+        assert_eq!(second.slot_names[..2], first.slot_names[..]);
+        assert_eq!(resolve(&mut runtime, &second), Value::from(3));
+
+        let state = second.final_type_info().state;
+        let third = compile("[a, b, c]", &state);
+        assert_eq!(third.slot_names[..], second.slot_names[..]);
+        assert_eq!(resolve(&mut runtime, &third), Value::from(vec![1, 2, 3]));
+    }
+
+    #[test]
+    fn runtime_reused_across_unrelated_programs() {
+        let mut runtime = Runtime::default();
+
+        let first = compile("a = 1; b = 2; b", &TypeState::default());
+        assert_eq!(resolve(&mut runtime, &first), Value::from(2));
+        runtime.clear();
+
+        let second = compile("b = 3; c = b + 1; c", &TypeState::default());
+        assert_eq!(resolve(&mut runtime, &second), Value::from(4));
+        runtime.clear();
+
+        assert_eq!(resolve(&mut runtime, &first), Value::from(2));
+    }
+
+    #[test]
+    fn variable_first_defined_inside_a_closure() {
+        let mut runtime = Runtime::default();
+        let program = compile(
+            r"
+                total = 0
+                for_each([1, 2, 3]) -> |_index, value| {
+                    doubled = value * 2
+                    total = total + doubled
+                }
+                total
+            ",
+            &TypeState::default(),
+        );
+
+        assert_eq!(resolve(&mut runtime, &program), Value::from(12));
+        runtime.clear();
+        assert_eq!(resolve(&mut runtime, &program), Value::from(12));
+    }
+
+    #[test]
+    fn program_resolve_shares_a_state_across_unrelated_programs() {
+        let first = compile("a = 1", &TypeState::default());
+        let second = compile("b = 2", &TypeState::default());
+        let mut target = TargetValue {
+            value: Value::Object(ObjectMap::default()),
+            metadata: Value::Null,
+            secrets: Secrets::new(),
+        };
+        let mut state = RuntimeState::default();
+        let timezone = TimeZone::default();
+
+        let mut ctx = Context::new(&mut target, &mut state, &timezone);
+        first.resolve(&mut ctx).expect("first program resolves");
+        ctx.state_mut().clear();
+        second.resolve(&mut ctx).expect("second program resolves");
+
+        assert_eq!(state.variable(&Ident::new("a")), None);
+        assert_eq!(state.variable(&Ident::new("b")), Some(&Value::from(2)));
+    }
+}

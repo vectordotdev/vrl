@@ -464,9 +464,10 @@ impl<'a> Builder<'a> {
         closure_block: Option<Node<(Block, TypeDef)>>,
         local_snapshot: LocalEnv,
         config: &mut CompileConfig,
+        closure_slots: Vec<Option<usize>>,
     ) -> Result<CallCompilationResult, FunctionCallError> {
         let (closure, closure_fallible) =
-            self.compile_closure(closure_block, local_snapshot, state)?;
+            self.compile_closure(closure_block, local_snapshot, state, closure_slots)?;
 
         let call_span = self.call_span;
         let ident_span = self.ident_span;
@@ -558,6 +559,7 @@ impl<'a> Builder<'a> {
         closure_block: Option<Node<(Block, TypeDef)>>,
         mut locals: LocalEnv,
         state: &mut TypeState,
+        slots: Vec<Option<usize>>,
     ) -> Result<(Option<Closure>, bool), FunctionCallError> {
         // Check if we have a closure we need to compile.
         if let Some((variables, input)) = self.closure.clone() {
@@ -596,7 +598,8 @@ impl<'a> Builder<'a> {
                 });
             }
 
-            let fnclosure = Closure::new(variables, block, block_type_def);
+            let mut fnclosure = Closure::new(variables, block, block_type_def);
+            fnclosure.slots = slots;
             self.list.set_closure(fnclosure.clone());
 
             // closure = Some(fnclosure);
@@ -1489,6 +1492,7 @@ mod tests {
             None,
             LocalEnv::default(),
             &mut config,
+            Vec::new(),
         )
         .unwrap()
         .function_call

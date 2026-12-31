@@ -1,3 +1,4 @@
+use std::fmt::Write;
 use std::hint::black_box;
 
 use criterion::{BatchSize, Criterion};
@@ -132,5 +133,64 @@ parsed = parse_json!(.message)
         &remap_event,
         &remap_result,
         &remap_result,
+    );
+}
+
+pub fn many_locals(c: &mut Criterion) {
+    // Many short-lived local variables, the shape of large remap programs.
+    let message_event = Value::from(json!({"message": "hello"}));
+    let mut source = String::from("v0 = string!(.message)\n");
+    for i in 1..30 {
+        writeln!(source, "v{i} = v{}", i - 1).expect("write to string");
+    }
+    source.push_str("v29");
+    bench_program(
+        c,
+        "variable_reads/many_locals",
+        &source,
+        &message_event,
+        &Value::from("hello"),
+        &message_event,
+    );
+
+    // Half of the declared locals set per event: 40 names declared, one
+    // branch sets 20. Unset slots still cost something on every run.
+    let flag_event = Value::from(json!({"message": "hello", "flag": true}));
+    let mut source = String::from("result = if .flag == true {\n");
+    for (prefix, close) in [("a", "} else {\n"), ("b", "}\n")] {
+        writeln!(source, "    {prefix}0 = string!(.message)").expect("write to string");
+        for i in 1..20 {
+            writeln!(source, "    {prefix}{i} = {prefix}{}", i - 1).expect("write to string");
+        }
+        writeln!(source, "    {prefix}19").expect("write to string");
+        source.push_str(close);
+    }
+    source.push_str("result");
+    bench_program(
+        c,
+        "variable_reads/half_used_locals",
+        &source,
+        &flag_event,
+        &Value::from("hello"),
+        &flag_event,
+    );
+
+    // Closure parameters and outer variables written from the closure body.
+    let items_event = Value::from(json!({"items": (1..=20).collect::<Vec<i64>>()}));
+    bench_program(
+        c,
+        "variable_reads/closure_locals",
+        r"
+count = 0
+sum = 0
+for_each(array!(.items)) -> |index, value| {
+    count = count + 1
+    sum = sum + int!(value) + index
+}
+[count, sum]
+",
+        &items_event,
+        &Value::from(json!([20, 400])),
+        &items_event,
     );
 }
