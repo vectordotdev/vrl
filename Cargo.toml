@@ -48,7 +48,7 @@ default = ["compiler", "stdlib", "datadog", "cli", "enable_env_functions", "enab
 value = ["dep:arrayvec", "dep:bytes", "dep:bytestring", "dep:regex", "dep:ordered-float", "dep:chrono", "dep:serde_json", "dep:simdutf8", "dep:serde", "dep:snafu", "dep:zmij"]
 
 # Contains the core functionality of VRL: compiling and running VRL programs, parser, and diagnostics.
-compiler = ["value", "dep:chrono-tz", "dep:thiserror", "dep:dyn-clone", "dep:indoc", "dep:lalrpop-util", "dep:codespan-reporting", "dep:termcolor"]
+compiler = ["value", "dep:chrono-tz", "dep:indexmap", "dep:thiserror", "dep:dyn-clone", "dep:indoc", "dep:lalrpop-util", "dep:codespan-reporting", "dep:termcolor"]
 
 # Enables all Datadog-specific features (filter, grok, search).
 datadog = ["compiler", "dep:regex", "dep:dyn-clone", "dep:nom", "dep:peeking_take_while", "dep:onig", "dep:percent-encoding", "dep:fancy-regex", "dep:pest", "dep:pest_derive", "dep:itertools", "dep:serde", "dep:url", "dep:roxmltree", "dep:rust_decimal"]

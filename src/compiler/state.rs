@@ -201,9 +201,7 @@ pub struct RuntimeState {
     /// `null`: closures restore outer variables to exactly this state.
     values: Vec<Option<Value>>,
 
-    /// The variable name of each slot. Empty for placeholder slots, created
-    /// when a slot is written before any name was attached to it. They never
-    /// hold a value.
+    /// The variable name of each slot.
     names: Vec<Ident>,
 
     /// The slot of each variable name.
@@ -298,42 +296,18 @@ impl RuntimeState {
         }
     }
 
-    /// Makes sure `slot` exists and is named `ident` before writing to it.
-    ///
-    /// After a program sync this is a bounds check. Without one (a state used
-    /// directly, e.g. in unit tests), the slot is created on first write,
-    /// with placeholder slots filling any gap before it.
-    #[inline]
-    fn ensure_slot(&mut self, slot: usize, ident: &Ident) {
-        if slot >= self.names.len() || self.names[slot].is_empty() {
-            self.claim_slot(slot, ident);
-        }
-        debug_assert_eq!(&self.names[slot], ident, "slot {slot} name mismatch");
-    }
-
-    #[cold]
-    fn claim_slot(&mut self, slot: usize, ident: &Ident) {
-        if slot >= self.names.len() {
-            self.names.resize(slot + 1, Ident::new(""));
-            self.values.resize(slot + 1, None);
-        }
-        self.names[slot] = ident.clone();
-        self.slots.insert(ident.clone(), slot);
-    }
-
     // ---- slot access, used by compiled expressions ----
     //
     // `ident` is the name the compiler attached to `slot`. It's only used to
     // check, in debug builds, that the state was synced with the program.
+    // Writing to a slot of a state that wasn't synced panics.
 
     /// Returns the value of the variable in `slot`, `None` if unset.
     #[inline]
     #[must_use]
     pub(crate) fn slot(&self, slot: usize, ident: &Ident) -> Option<&Value> {
         debug_assert!(
-            self.names
-                .get(slot)
-                .is_none_or(|name| name.is_empty() || name == ident),
+            self.names.get(slot).is_none_or(|name| name == ident),
             "slot {slot} name mismatch"
         );
         self.values.get(slot).and_then(Option::as_ref)
@@ -343,9 +317,7 @@ impl RuntimeState {
     #[inline]
     pub(crate) fn slot_mut(&mut self, slot: usize, ident: &Ident) -> Option<&mut Value> {
         debug_assert!(
-            self.names
-                .get(slot)
-                .is_none_or(|name| name.is_empty() || name == ident),
+            self.names.get(slot).is_none_or(|name| name == ident),
             "slot {slot} name mismatch"
         );
         self.values.get_mut(slot).and_then(Option::as_mut)
@@ -354,7 +326,7 @@ impl RuntimeState {
     /// Sets the variable in `slot`.
     #[inline]
     pub(crate) fn set_slot(&mut self, slot: usize, ident: &Ident, value: Value) {
-        self.ensure_slot(slot, ident);
+        debug_assert_eq!(&self.names[slot], ident, "slot {slot} name mismatch");
         self.values[slot] = Some(value);
     }
 
@@ -367,7 +339,7 @@ impl RuntimeState {
         ident: &Ident,
         value: Option<Value>,
     ) -> Option<Value> {
-        self.ensure_slot(slot, ident);
+        debug_assert_eq!(&self.names[slot], ident, "slot {slot} name mismatch");
         std::mem::replace(&mut self.values[slot], value)
     }
 
@@ -496,26 +468,10 @@ mod tests {
     }
 
     #[test]
-    fn sync_drops_placeholder_slots() {
+    #[should_panic(expected = "index out of bounds")]
+    fn slot_write_requires_a_sync() {
         let mut state = RuntimeState::default();
-        state.set_slot(2, &ident("c"), Value::from(3));
-
-        state.sync_slots(&names(&["c"]));
-
-        assert_eq!(state.names, vec![ident("c")]);
-        assert_eq!(state.slot(0, &ident("c")), Some(&Value::from(3)));
-    }
-
-    #[test]
-    fn slot_write_without_sync_creates_the_slot() {
-        let mut state = RuntimeState::default();
-        state.set_slot(2, &ident("c"), Value::from(3));
-        // A placeholder slot is claimed by the first name written to it.
         state.set_slot(0, &ident("a"), Value::from(1));
-
-        assert_eq!(state.variable(&ident("c")), Some(&Value::from(3)));
-        assert_eq!(state.variable(&ident("a")), Some(&Value::from(1)));
-        assert_eq!(state.slot(1, &ident("b")), None);
     }
 
     #[test]

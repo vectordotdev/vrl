@@ -726,11 +726,12 @@ mod test_impls {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Closure {
     pub variables: Vec<Ident>,
-    /// Runtime slot of each entry of `variables`, set by the compiler.
+    /// Runtime slot of each entry of `variables`, set by the compiler. `None`
+    /// for wildcard (`_`) parameters, which are never bound.
     ///
     /// Empty for closures built outside the compiler, which then access their
     /// variables by name.
-    pub slots: Vec<usize>,
+    pub(crate) slots: Vec<Option<usize>>,
     pub block: Block,
     pub block_type_def: TypeDef,
 }

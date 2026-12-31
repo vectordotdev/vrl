@@ -146,7 +146,7 @@ impl Output {
 pub struct Runner<'a, T> {
     pub(crate) variables: &'a [Ident],
     /// Runtime slot of each entry of `variables`, see [`Runner::with_slots`].
-    pub(crate) slots: Option<&'a [usize]>,
+    pub(crate) slots: Option<&'a [Option<usize>]>,
     pub(crate) runner: T,
 }
 
@@ -212,7 +212,7 @@ where
     ///
     /// `slots` may be empty (closure not built by the compiler), in which case
     /// this behaves like [`Runner::new`].
-    pub fn with_slots(variables: &'a [Ident], slots: &'a [usize], runner: T) -> Self {
+    pub fn with_slots(variables: &'a [Ident], slots: &'a [Option<usize>], runner: T) -> Self {
         Self {
             variables,
             slots: Some(slots),
@@ -399,7 +399,9 @@ where
             .filter(|v| !v.is_empty() && v.as_ref() != "_")
             .map(|ident| VarRef {
                 ident,
-                slot: self.slots.and_then(|slots| slots.get(index).copied()),
+                slot: self
+                    .slots
+                    .and_then(|slots| slots.get(index).copied().flatten()),
             })
     }
 }

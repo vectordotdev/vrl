@@ -464,7 +464,7 @@ impl<'a> Builder<'a> {
         closure_block: Option<Node<(Block, TypeDef)>>,
         local_snapshot: LocalEnv,
         config: &mut CompileConfig,
-        closure_slots: Vec<usize>,
+        closure_slots: Vec<Option<usize>>,
     ) -> Result<CallCompilationResult, FunctionCallError> {
         let (closure, closure_fallible) =
             self.compile_closure(closure_block, local_snapshot, state, closure_slots)?;
@@ -559,7 +559,7 @@ impl<'a> Builder<'a> {
         closure_block: Option<Node<(Block, TypeDef)>>,
         mut locals: LocalEnv,
         state: &mut TypeState,
-        slots: Vec<usize>,
+        slots: Vec<Option<usize>>,
     ) -> Result<(Option<Closure>, bool), FunctionCallError> {
         // Check if we have a closure we need to compile.
         if let Some((variables, input)) = self.closure.clone() {

@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use indexmap::IndexSet;
 
 use crate::compiler::expression::ExpressionError;
 use crate::compiler::expression::function_call::FunctionCallError;
@@ -78,37 +78,23 @@ pub struct Compiler<'a> {
 ///
 /// It lives in the compiler rather than in [`TypeState`] because the compiler
 /// clones, rolls back and merges type states around blocks, branches and
-/// closures, which would lose slots assigned inside them. It only grows.
-struct SlotTable {
-    /// Variable name of each slot, indexed by slot.
-    names: Vec<Ident>,
-    /// Slot of each variable name.
-    index: HashMap<Ident, usize>,
-}
+/// closures, which would lose slots assigned inside them. It only grows, and a
+/// name's position in the set is its slot.
+struct SlotTable(IndexSet<Ident>);
 
 impl SlotTable {
     /// Starts from an existing numbering, e.g. the previous REPL line.
     fn new(names: &[Ident]) -> Self {
-        Self {
-            names: names.to_vec(),
-            index: names
-                .iter()
-                .enumerate()
-                .map(|(slot, ident)| (ident.clone(), slot))
-                .collect(),
-        }
+        Self(names.iter().cloned().collect())
     }
 
     /// Returns the slot of a variable name, assigning the next free one the
     /// first time the name is seen.
     fn slot(&mut self, ident: &Ident) -> usize {
-        if let Some(slot) = self.index.get(ident) {
-            return *slot;
+        match self.0.get_index_of(ident) {
+            Some(slot) => slot,
+            None => self.0.insert_full(ident.clone()).0,
         }
-        let slot = self.names.len();
-        self.names.push(ident.clone());
-        self.index.insert(ident.clone(), slot);
-        slot
     }
 }
 
@@ -209,7 +195,7 @@ impl<'a> Compiler<'a> {
                     target_assignments: compiler.external_assignments,
                 },
                 initial_state,
-                slot_names: compiler.slots.names.into(),
+                slot_names: compiler.slots.0.into_iter().collect(),
             },
             warnings: warnings.into(),
             config: compiler.config,
@@ -794,12 +780,14 @@ impl<'a> Compiler<'a> {
             None => (None, None),
         };
 
-        let closure_slots: Vec<usize> = closure_variables
+        // Wildcard parameters (`_`, parsed as an empty name) are never bound,
+        // so they get no slot.
+        let closure_slots: Vec<Option<usize>> = closure_variables
             .as_ref()
             .map(|variables| {
                 variables
                     .iter()
-                    .map(|ident| self.slots.slot(ident))
+                    .map(|ident| (!ident.is_empty()).then(|| self.slots.slot(ident)))
                     .collect()
             })
             .unwrap_or_default();
@@ -1155,6 +1143,14 @@ mod tests {
             map_values({}) -> |value| { value }
         ";
         assert_eq!(slot_names(source), ["index", "value", "inner"]);
+    }
+
+    #[test]
+    fn wildcard_closure_parameters_get_no_slot() {
+        let source = r"
+            for_each([1]) -> |_, value| { value }
+        ";
+        assert_eq!(slot_names(source), ["value"]);
     }
 
     #[test]
