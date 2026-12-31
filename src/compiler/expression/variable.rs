@@ -45,15 +45,16 @@ impl Variable {
     pub(crate) fn slot(&self) -> usize {
         self.slot
     }
+
+    /// Borrows the value of the variable, if it is set.
+    pub(crate) fn get<'a>(&self, ctx: &'a Context) -> Option<&'a Value> {
+        ctx.state().slot(self.slot, &self.ident)
+    }
 }
 
 impl Expression for Variable {
     fn resolve(&self, ctx: &mut Context) -> Resolved {
-        Ok(ctx
-            .state()
-            .slot(self.slot, &self.ident)
-            .cloned()
-            .unwrap_or(Value::Null))
+        Ok(self.get(ctx).cloned().unwrap_or(Value::Null))
     }
 
     fn resolve_constant(&self, state: &TypeState) -> Option<Value> {

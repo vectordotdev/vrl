@@ -4,7 +4,7 @@ use crate::compiler::codes;
 use crate::compiler::state::{TypeInfo, TypeState};
 use crate::compiler::{
     Context, Expression, ExpressionError, TypeDef,
-    expression::{self, Expr, Resolved},
+    expression::{self, Expr, Literal, Resolved},
     parser::{Node, ast},
     value::ValueError,
 };
@@ -13,9 +13,88 @@ use crate::value::Value;
 
 #[derive(Clone, PartialEq)]
 pub struct Op {
-    pub(crate) lhs: Box<Expr>,
-    pub(crate) rhs: Box<Expr>,
+    pub(crate) lhs: Operand,
+    pub(crate) rhs: Operand,
     pub(crate) opcode: ast::Opcode,
+}
+
+/// An operand, classified once at compile time so that comparisons know which
+/// values they can borrow.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Operand {
+    /// A literal, with its value built once.
+    Literal(Literal, Value),
+    /// A variable, or a path into the event, metadata or a variable.
+    Read(Box<Expr>),
+    /// Anything else, resolved into a new value.
+    Computed(Box<Expr>),
+}
+
+impl Operand {
+    fn new(expr: Expr) -> Self {
+        match expr {
+            Expr::Literal(literal) => {
+                let value = literal.to_value();
+                Operand::Literal(literal, value)
+            }
+            Expr::Variable(_) => Operand::Read(Box::new(expr)),
+            Expr::Query(ref query) if query.is_read() => Operand::Read(Box::new(expr)),
+            expr => Operand::Computed(Box::new(expr)),
+        }
+    }
+
+    /// Borrows the value of a literal or a read. A missing value reads as null,
+    /// as when the operand is resolved.
+    fn read<'a>(&'a self, ctx: &'a Context) -> &'a Value {
+        static NULL: Value = Value::Null;
+
+        match self {
+            Operand::Literal(_, value) => value,
+            Operand::Read(expr) => match &**expr {
+                Expr::Variable(variable) => variable.get(ctx),
+                Expr::Query(query) => query.get(ctx),
+                _ => unreachable!("not a read"),
+            }
+            .unwrap_or(&NULL),
+            Operand::Computed(_) => unreachable!("computed operands are resolved"),
+        }
+    }
+}
+
+impl Expression for Operand {
+    fn resolve(&self, ctx: &mut Context) -> Resolved {
+        match self {
+            Operand::Literal(_, value) => {
+                // Same checkpoint as resolving the literal expression.
+                ctx.checkpoint()?;
+                Ok(value.clone())
+            }
+            Operand::Read(expr) | Operand::Computed(expr) => expr.resolve(ctx),
+        }
+    }
+
+    fn resolve_constant(&self, state: &TypeState) -> Option<Value> {
+        match self {
+            Operand::Literal(_, value) => Some(value.clone()),
+            Operand::Read(expr) | Operand::Computed(expr) => expr.resolve_constant(state),
+        }
+    }
+
+    fn type_info(&self, state: &TypeState) -> TypeInfo {
+        match self {
+            Operand::Literal(literal, _) => literal.type_info(state),
+            Operand::Read(expr) | Operand::Computed(expr) => expr.type_info(state),
+        }
+    }
+}
+
+impl fmt::Display for Operand {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Operand::Literal(literal, _) => literal.fmt(f),
+            Operand::Read(expr) | Operand::Computed(expr) => expr.fmt(f),
+        }
+    }
 }
 
 fn is_number(value: &Value) -> bool {
@@ -114,11 +193,53 @@ impl Op {
             });
         }
 
-        Ok(Op {
-            lhs: Box::new(lhs),
-            rhs: Box::new(rhs),
+        Ok(Op::from_parts(lhs, opcode, rhs))
+    }
+
+    fn from_parts(lhs: Expr, opcode: ast::Opcode, rhs: Expr) -> Self {
+        Op {
+            lhs: Operand::new(lhs),
+            rhs: Operand::new(rhs),
             opcode,
-        })
+        }
+    }
+
+    /// Resolves a comparison, borrowing the operands that only read a value
+    /// instead of copying them.
+    fn compare(&self, ctx: &mut Context) -> Resolved {
+        use ast::Opcode::{Eq, Ge, Gt, Le, Lt, Ne};
+
+        let lhs_value;
+        let rhs_value;
+        // The left operand is read first. Unless it is a literal, it is copied
+        // before a computed right operand runs, since that could change it.
+        let (lhs, rhs) = match (&self.lhs, &self.rhs) {
+            (Operand::Literal(_, lhs), Operand::Computed(rhs)) => {
+                rhs_value = rhs.resolve(ctx)?;
+                (lhs, &rhs_value)
+            }
+            (lhs, Operand::Computed(rhs)) => {
+                lhs_value = lhs.resolve(ctx)?;
+                rhs_value = rhs.resolve(ctx)?;
+                (&lhs_value, &rhs_value)
+            }
+            (Operand::Computed(lhs), rhs) => {
+                lhs_value = lhs.resolve(ctx)?;
+                (&lhs_value, rhs.read(ctx))
+            }
+            (lhs, rhs) => (lhs.read(ctx), rhs.read(ctx)),
+        };
+
+        match self.opcode {
+            Eq => Ok(lhs.eq_lossy(rhs).into()),
+            Ne => Ok((!lhs.eq_lossy(rhs)).into()),
+            Gt => lhs.try_gt(rhs),
+            Ge => lhs.try_ge(rhs),
+            Lt => lhs.try_lt(rhs),
+            Le => lhs.try_le(rhs),
+            _ => unreachable!("only comparisons are resolved here"),
+        }
+        .map_err(Into::into)
     }
 }
 
@@ -150,6 +271,7 @@ impl Expression for Op {
                     v => v.try_and(self.rhs.resolve(ctx)?).map_err(Into::into),
                 };
             }
+            Eq | Ne | Gt | Ge | Lt | Le => return self.compare(ctx),
             _ => (),
         }
 
@@ -162,14 +284,8 @@ impl Expression for Op {
             Div => lhs.try_div(rhs),
             Add => lhs.try_add(rhs),
             Sub => lhs.try_sub(rhs),
-            Eq => Ok(lhs.eq_lossy(&rhs).into()),
-            Ne => Ok((!lhs.eq_lossy(&rhs)).into()),
-            Gt => lhs.try_gt(&rhs),
-            Ge => lhs.try_ge(&rhs),
-            Lt => lhs.try_lt(&rhs),
-            Le => lhs.try_le(&rhs),
             Merge => lhs.try_merge(rhs),
-            And | Or | Err => unreachable!(),
+            And | Or | Err | Eq | Ne | Gt | Ge | Lt | Le => unreachable!(),
         }
         .map_err(Into::into)
     }
@@ -534,11 +650,7 @@ mod tests {
             panic!("not a valid rhs expression: {rhs_debug}")
         };
 
-        Op {
-            lhs: Box::new(lhs.into()),
-            rhs: Box::new(rhs.into()),
-            opcode,
-        }
+        Op::from_parts(lhs.into(), opcode, rhs.into())
     }
 
     fn f(f: f64) -> NotNan<f64> {
@@ -682,11 +794,11 @@ mod tests {
         }
 
         divide_lhs_literal_wrong_rhs {
-            expr: |_| Op {
-                lhs: Box::new(Literal::from(true).into()),
-                rhs: Box::new(Literal::from(NotNan::new(1.0).unwrap()).into()),
-                opcode: Div,
-            },
+            expr: |_| Op::from_parts(
+                Literal::from(true).into(),
+                Div,
+                Literal::from(NotNan::new(1.0).unwrap()).into(),
+            ),
             want: TypeDef::float().fallible(),
         }
 
@@ -697,11 +809,11 @@ mod tests {
                     value: None,
                 });
 
-                Op {
-                    lhs: Box::new(Literal::from(1).into()),
-                    rhs: Box::new(Variable::new(Span::default(), Ident::new("foo"), 0, &state.local).unwrap().into()),
-                    opcode: Div,
-                }
+                Op::from_parts(
+                    Literal::from(1).into(),
+                    Div,
+                    Variable::new(Span::default(), Ident::new("foo"), 0, &state.local).unwrap().into(),
+                )
             },
             want: TypeDef::float().fallible(),
         }
@@ -862,82 +974,195 @@ mod tests {
         }
 
         error_or_rhs_infallible {
-            expr: |_| Op {
-                lhs: Box::new(Op {
-                    lhs: Box::new(Literal::from("foo").into()),
-                    rhs: Box::new(Literal::from(1).into()),
-                    opcode: Div,
-                }.into()),
-                rhs: Box::new(Literal::from(true).into()),
-                opcode: Err,
-            },
+            expr: |_| Op::from_parts(
+                Op::from_parts(Literal::from("foo").into(), Div, Literal::from(1).into()).into(),
+                Err,
+                Literal::from(true).into(),
+            ),
             want: TypeDef::float().or_boolean(),
         }
 
         error_or_fallible {
-            expr: |_| Op {
-                lhs: Box::new(Op {
-                    lhs: Box::new(Literal::from("foo").into()),
-                    rhs: Box::new(Literal::from(NotNan::new(0.0).unwrap()).into()),
-                    opcode: Div,
-                }.into()),
-                rhs: Box::new(Op {
-                    lhs: Box::new(Literal::from(true).into()),
-                    rhs: Box::new(Literal::from(NotNan::new(0.0).unwrap()).into()),
-                    opcode: Div,
-                }.into()),
-                opcode: Err,
-            },
+            expr: |_| Op::from_parts(
+                Op::from_parts(
+                    Literal::from("foo").into(),
+                    Div,
+                    Literal::from(NotNan::new(0.0).unwrap()).into(),
+                ).into(),
+                Err,
+                Op::from_parts(
+                    Literal::from(true).into(),
+                    Div,
+                    Literal::from(NotNan::new(0.0).unwrap()).into(),
+                ).into(),
+            ),
             want: TypeDef::float().fallible(),
         }
 
         error_or_nested_infallible {
-            expr: |_| Op {
-                lhs: Box::new(Op {
-                    lhs: Box::new(Literal::from("foo").into()),
-                    rhs: Box::new(Literal::from(1).into()),
-                    opcode: Div,
-                }.into()),
-                rhs: Box::new(Op {
-                    lhs: Box::new(Op {
-                        lhs: Box::new(Literal::from(true).into()),
-                        rhs: Box::new(Literal::from(1).into()),
-                        opcode: Div,
-                    }.into()),
-                    rhs: Box::new(Literal::from("foo").into()),
-                    opcode: Err,
-                }.into()),
-                opcode: Err,
-            },
+            expr: |_| Op::from_parts(
+                Op::from_parts(Literal::from("foo").into(), Div, Literal::from(1).into()).into(),
+                Err,
+                Op::from_parts(
+                    Op::from_parts(Literal::from(true).into(), Div, Literal::from(1).into()).into(),
+                    Err,
+                    Literal::from("foo").into(),
+                ).into(),
+            ),
             want: TypeDef::float().or_bytes(),
         }
 
         or_nullable {
-            expr: |_| Op {
-                lhs: Box::new(
-                    IfStatement {
-                        predicate: Predicate::new_unchecked(vec![Literal::from(true).into()]),
-                        if_block: Block::new_scoped(vec![Literal::from("string").into()]),
-                        else_block: None,
-                    }.into()),
-                rhs: Box::new(Literal::from("another string").into()),
-                opcode: Or,
-            },
+            expr: |_| Op::from_parts(
+                IfStatement {
+                    predicate: Predicate::new_unchecked(vec![Literal::from(true).into()]),
+                    if_block: Block::new_scoped(vec![Literal::from("string").into()]),
+                    else_block: None,
+                }.into(),
+                Or,
+                Literal::from("another string").into(),
+            ),
             want: TypeDef::bytes(),
         }
 
         or_not_nullable {
-            expr: |_| Op {
-                lhs: Box::new(
-                    IfStatement {
-                        predicate: Predicate::new_unchecked(vec![Literal::from(true).into()]),
-                        if_block: Block::new_scoped(vec![Literal::from("string").into()]),
-                        else_block:  Some(Block::new_scoped(vec![Literal::from(42).into()]))
-                }.into()),
-                rhs: Box::new(Literal::from("another string").into()),
-                opcode: Or,
-            },
+            expr: |_| Op::from_parts(
+                IfStatement {
+                    predicate: Predicate::new_unchecked(vec![Literal::from(true).into()]),
+                    if_block: Block::new_scoped(vec![Literal::from("string").into()]),
+                    else_block: Some(Block::new_scoped(vec![Literal::from(42).into()])),
+                }.into(),
+                Or,
+                Literal::from("another string").into(),
+            ),
             want: TypeDef::bytes().or_integer(),
         }
     ];
+
+    fn resolve_source(source: &str) -> std::result::Result<Value, String> {
+        use crate::compiler::TargetValue;
+        use crate::value::Secrets;
+        use serde_json::json;
+
+        let compilation = crate::compiler::compile(source, &crate::stdlib::all())
+            .unwrap_or_else(|error| panic!("failed to compile `{source}`: {error:?}"));
+        let mut target = TargetValue {
+            value: Value::from(json!({
+                "s": "foo",
+                "upper": "FOO",
+                "empty": "",
+                "i": 3,
+                "f": 3.0,
+                "b": true,
+                "nil": null,
+                "nested": { "a": { "b": "deep" } },
+                "arr": [1, 2, 3],
+            })),
+            metadata: Value::from(json!({ "m": { "k": 7 } })),
+            secrets: Secrets::new(),
+        };
+        crate::compiler::runtime::Runtime::default()
+            .resolve(
+                &mut target,
+                &compilation.program,
+                &crate::compiler::TimeZone::default(),
+            )
+            .map_err(|error| error.to_string())
+    }
+
+    #[test]
+    fn comparison_operands() {
+        let cases = [
+            // Event and metadata queries against literals.
+            (r#".s == "foo""#, true),
+            (r#".s != "foo""#, false),
+            (r#".empty != """#, false),
+            (r#".nested.a.b == "deep""#, true),
+            (".arr[1] == 2", true),
+            (r#"(.arr[-1] >= 3) ?? "error""#, true),
+            (r#"(%m.k > 6) ?? "error""#, true),
+            (r#"(%m.k <= 6) ?? "error""#, false),
+            // Missing values read as null.
+            (".missing == null", true),
+            (".missing != null", false),
+            (".nested.missing.x == null", true),
+            ("%missing == null", true),
+            (".nil == .missing", true),
+            // Variables, and paths into variables.
+            (r#"x = "foo"; x == .s"#, true),
+            ("x = .missing; x == null", true),
+            (r#"v = { "a": { "b": 3 } }; v.a.b >= 3"#, true),
+            (r#"v = { "a": { "b": 3 } }; v.a.c == null"#, true),
+            ("v = [1, 2]; v[0] < v[1]", true),
+            // Every literal kind, on each side.
+            (r#""foo" == .s"#, true),
+            (".i == 3", true),
+            ("3 == .i", true),
+            (".f == 3.0", true),
+            (".b == true", true),
+            (".nil == null", true),
+            ("null == .nil", true),
+            ("r'fo+' == r'fo+'", true),
+            ("t'2021-01-01T00:00:00Z' == t'2021-01-01T00:00:00Z'", true),
+            ("t'2021-01-01T00:00:00Z' < t'2022-01-01T00:00:00Z'", true),
+            // Lossy comparisons between integers and floats.
+            (".i == .f", true),
+            (".i == 3.0", true),
+            (r#"(.i < 3.5) ?? "error""#, true),
+            (r#"(2.5 < .i) ?? "error""#, true),
+            (r#"(.s < "goo") ?? "error""#, true),
+            // Computed operands.
+            ("upcase(string!(.s)) == .upper", true),
+            (".upper == upcase(string!(.s))", true),
+            (r#""FOO" == upcase(string!(.s))"#, true),
+            ("3.5 > length(array!(.arr))", true),
+            ("downcase(string!(.upper)) == upcase(string!(.s))", false),
+            (r#"(length(array!(.arr)) > .i) ?? "error""#, false),
+        ];
+
+        for (source, expected) in cases {
+            assert_eq!(
+                resolve_source(source),
+                Ok(Value::from(expected)),
+                "source: `{source}`"
+            );
+        }
+    }
+
+    #[test]
+    fn comparison_reads_lhs_before_rhs() {
+        let cases = [
+            // The left side must be read before the right side changes it.
+            (".i == (.i = 4)", false),
+            (".i = 3; .i < (.i = 4)", true),
+            ("x = 1; x == (x = 2)", false),
+            (r#"v = { "a": 1 }; v.a == (v.a = 2)"#, false),
+            // The right side is read after the left side changed it.
+            ("(.i = 4) == .i", true),
+            ("x = 1; (x = 2) == x", true),
+        ];
+
+        for (source, expected) in cases {
+            assert_eq!(
+                resolve_source(source),
+                Ok(Value::from(expected)),
+                "source: `{source}`"
+            );
+        }
+    }
+
+    #[test]
+    fn comparison_of_mismatched_operands_fails() {
+        for source in [
+            r#".s < .i ?? "error""#,
+            r#"x = .s; x >= .i ?? "error""#,
+            r#"upcase(string!(.s)) > .i ?? "error""#,
+        ] {
+            assert_eq!(
+                resolve_source(source),
+                Ok(Value::from("error")),
+                "source: `{source}`"
+            );
+        }
+    }
 }

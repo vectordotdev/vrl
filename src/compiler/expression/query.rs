@@ -53,6 +53,24 @@ impl Query {
         }
     }
 
+    /// Returns whether the query reads the event, metadata or a variable,
+    /// rather than a computed value.
+    pub(crate) fn is_read(&self) -> bool {
+        matches!(self.target, Target::External(_) | Target::Internal(_))
+    }
+
+    /// Borrows the value that the query reads, which must satisfy
+    /// [`Query::is_read`].
+    pub(crate) fn get<'a>(&'a self, ctx: &'a Context) -> Option<&'a Value> {
+        match &self.target {
+            Target::External(_) => ctx.target().target_get(&self.path).ok().flatten(),
+            Target::Internal(variable) => {
+                variable.get(ctx).and_then(|value| value.get(self.path()))
+            }
+            Target::FunctionCall(_) | Target::Container(_) => unreachable!("not a read"),
+        }
+    }
+
     #[must_use]
     pub fn as_variable(&self) -> Option<&Variable> {
         match &self.target {
@@ -99,19 +117,7 @@ impl Expression for Query {
 
         let owned_value;
         let value = match &self.target {
-            External(_) => {
-                return Ok(ctx
-                    .target()
-                    .target_get(&self.path)
-                    .ok()
-                    .flatten()
-                    .cloned()
-                    .unwrap_or(Value::Null));
-            }
-            Internal(variable) => ctx
-                .state()
-                .slot(variable.slot(), variable.ident())
-                .unwrap_or(&Value::Null),
+            External(_) | Internal(_) => return Ok(self.get(ctx).cloned().unwrap_or(Value::Null)),
             FunctionCall(call) => {
                 owned_value = call.resolve(ctx)?;
                 &owned_value

@@ -152,3 +152,85 @@ pub fn external_field_reads(c: &mut Criterion) {
         &result,
     );
 }
+
+pub fn comparisons(c: &mut Criterion) {
+    let event = Value::from(json!({
+        "message": "disk usage above threshold",
+        "host": "web-01.example.com",
+        "hostname": "web-01.example.com",
+        "status": "warning",
+        "level": "WARNING",
+        "severity": 21,
+        "duration": 1.5,
+    }));
+    let empty = Value::from(json!({}));
+
+    for (name, source, result) in [
+        ("event_ne_literal", r#".message != """#, true),
+        ("event_eq_event", ".host == .hostname", true),
+        ("literal_eq_event", r#""warning" == .status"#, true),
+        ("missing_eq_null", ".missing == null", true),
+        (
+            "variable_eq_literal",
+            r#"status = .status; status == "warning""#,
+            true,
+        ),
+        (
+            "variable_ge_literal",
+            "severity = int!(.severity); severity >= 21",
+            true,
+        ),
+        (
+            "computed_eq_literal",
+            r#"downcase(string!(.status)) == "warning""#,
+            true,
+        ),
+        (
+            "literal_eq_computed",
+            r#""warning" == downcase(string!(.status))"#,
+            true,
+        ),
+        (
+            "event_eq_computed",
+            ".status == downcase(string!(.level))",
+            true,
+        ),
+        (
+            "computed_eq_computed",
+            "upcase(string!(.host)) == upcase(string!(.hostname))",
+            true,
+        ),
+        (
+            "many",
+            r#"
+status = downcase(string!(.status))
+severity = int!(.severity)
+matches = 0
+if .message != "" { matches = matches + 1 }
+if .host != "" { matches = matches + 1 }
+if .missing != "" { matches = matches + 1 }
+if .host == .hostname { matches = matches + 1 }
+if status == "info" { matches = matches + 1 }
+if status == "warning" { matches = matches + 1 }
+if status == "error" { matches = matches + 1 }
+if status != "debug" { matches = matches + 1 }
+if severity >= 21 { matches = matches + 1 }
+if severity < 9 { matches = matches + 1 }
+if severity > 17 { matches = matches + 1 }
+if severity <= 24 { matches = matches + 1 }
+matches == 9
+"#,
+            true,
+        ),
+    ] {
+        bench_program(
+            c,
+            &format!("comparisons/{name}"),
+            source,
+            &event,
+            &empty,
+            &Value::from(result),
+            &event,
+        );
+    }
+}

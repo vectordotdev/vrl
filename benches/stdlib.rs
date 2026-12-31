@@ -60,6 +60,7 @@ criterion_group!(
               ends_with,
               // TODO: Cannot pass a Path to bench_function
               //exists
+              runtime::comparisons,
               runtime::external_field_reads,
               find,
               flatten,
