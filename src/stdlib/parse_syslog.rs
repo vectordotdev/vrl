@@ -1,17 +1,27 @@
 use crate::compiler::prelude::*;
-use chrono::{DateTime, Datelike, Utc};
+use chrono::{DateTime, Datelike, Local, NaiveDateTime, Utc};
 use std::collections::BTreeMap;
 use syslog_loose::{IncompleteDate, Message, ProcId, Protocol, Variant};
 
 pub(crate) fn parse_syslog(value: &Value, ctx: &Context) -> Resolved {
+    parse_syslog_at(value, ctx, Utc::now())
+}
+
+fn parse_syslog_at(value: &Value, ctx: &Context, now: DateTime<Utc>) -> Resolved {
     let message = value.try_bytes_utf8_lossy()?;
     let timezone = match ctx.timezone() {
         TimeZone::Local => None,
         TimeZone::Named(tz) => Some(*tz),
     };
+    // RFC 3164 timestamps have no year and are wall clock time in `timezone`,
+    // so the current month and year must be read in that same timezone.
+    let now = match timezone {
+        Some(tz) => now.with_timezone(&tz).naive_local(),
+        None => now.with_timezone(&Local).naive_local(),
+    };
     let parsed = syslog_loose::parse_message_with_year_exact_tz(
         &message,
-        resolve_year,
+        |date| resolve_year(date, now),
         timezone,
         Variant::Either,
     )?;
@@ -119,8 +129,7 @@ impl FunctionExpression for ParseSyslogFn {
 /// Function used to resolve the year for syslog messages that don't include the
 /// year. If the current month is January, and the syslog message is for
 /// December, it will take the previous year. Otherwise, take the current year.
-fn resolve_year((month, _date, _hour, _min, _sec): IncompleteDate) -> i32 {
-    let now = Utc::now();
+fn resolve_year((month, _date, _hour, _min, _sec): IncompleteDate, now: NaiveDateTime) -> i32 {
     if now.month() == 1 && month == 12 {
         now.year() - 1
     } else {
@@ -202,6 +211,37 @@ mod tests {
     use chrono::{TimeZone, Timelike};
 
     use super::*;
+
+    #[test]
+    fn infers_year_in_the_configured_timezone() {
+        let timezone = crate::compiler::TimeZone::Named(chrono_tz::Asia::Shanghai);
+        let mut target = Value::Null;
+        let mut state = state::RuntimeState::default();
+        let ctx = Context::new(&mut target, &mut state, &timezone);
+        let utc =
+            |year, month, day, hour| Utc.with_ymd_and_hms(year, month, day, hour, 0, 0).unwrap();
+
+        for (now, message, want) in [
+            // Already January 1st in Shanghai, still December 31st in UTC.
+            (
+                utc(2023, 12, 31, 20),
+                "<13>Jan  1 04:00:00 host app: hi",
+                utc(2023, 12, 31, 20),
+            ),
+            (
+                utc(2023, 12, 31, 20),
+                "<13>Dec 31 23:00:00 host app: hi",
+                utc(2023, 12, 31, 15),
+            ),
+        ] {
+            let parsed = parse_syslog_at(&message.into(), &ctx, now).unwrap();
+            assert_eq!(
+                parsed.as_object().unwrap().get("timestamp"),
+                Some(&want.into()),
+                "{message}"
+            );
+        }
+    }
 
     test_function![
         parse_syslog => ParseSyslog;
